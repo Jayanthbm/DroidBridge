@@ -37,7 +37,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 pairingStatus = "Reconnecting securely…",
                 session = MacSession(
                     name = saved.name,
-                    detail = "${prettyModelName(saved.model)} · ${saved.osVersion}",
+                    detail = macDetail(saved.model, saved.osVersion),
                     connected = false,
                     mirroring = MirrorService.isRunning,
                     clipboardSync = true,
@@ -211,7 +211,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 pairingCode = "392641",
                 session = MacSession(
                     name = "Jayanth's Mac",
-                    detail = "MacBook Air · macOS 26",
+                    detail = "MacBook Air\nmacOS 26",
                     connected = screen == "home",
                     clipboardSync = screen == "home",
                     lastClipboardSync = "Just now",
@@ -238,7 +238,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 pairingStatus = "Compare this code on both devices.",
                 session = state.session.copy(
                     name = event.mac.name,
-                    detail = "${prettyModelName(event.mac.model)} · ${event.mac.osVersion}",
+                    detail = macDetail(event.mac.model, event.mac.osVersion),
                 ),
             )
 
@@ -257,7 +257,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 pairingStatus = "Connected securely",
                 session = MacSession(
                     name = event.mac.name,
-                    detail = "${prettyModelName(event.mac.model)} · ${event.mac.osVersion}",
+                    detail = macDetail(event.mac.model, event.mac.osVersion),
                     connected = true,
                     mirroring = state.session.mirroring || MirrorService.isRunning,
                     clipboardSync = state.session.clipboardSync,

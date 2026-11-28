@@ -21,8 +21,9 @@ data class PermissionItem(
 )
 
 /**
- * Turns a hardware identifier such as `MacBookAir10,1` into readable text,
- * so the connected card can show the whole line on a phone width.
+ * Turns a hardware identifier such as `MacBookAir10,1` into its product family
+ * ("MacBook Air"). The trailing board number is Apple-internal and reads like a
+ * stray version number on the connected card, so it is dropped.
  */
 fun prettyModelName(model: String): String {
     val known = listOf(
@@ -36,17 +37,21 @@ fun prettyModelName(model: String): String {
         "MacPro" to "Mac Pro",
     )
     for ((prefix, label) in known) {
-        if (model.startsWith(prefix)) {
-            val suffix = model.removePrefix(prefix)
-            return if (suffix.isBlank()) label else "$label $suffix"
-        }
+        if (model.startsWith(prefix)) return label
     }
-    return model
+    return if (model.startsWith("Mac")) "Mac" else model
 }
+
+/**
+ * The two facts shown under the connected Mac name: the product family on one
+ * line and the OS version on the next, so neither is truncated on a phone.
+ */
+fun macDetail(model: String, osVersion: String): String =
+    "${prettyModelName(model)}\n$osVersion"
 
 data class MacSession(
     val name: String = "Jayanth's Mac",
-    val detail: String = "MacBook Air · macOS 26",
+    val detail: String = "MacBook Air\nmacOS 26",
     val connected: Boolean = true,
     val clipboardSync: Boolean = true,
     val lastClipboardSync: String = "Just now",

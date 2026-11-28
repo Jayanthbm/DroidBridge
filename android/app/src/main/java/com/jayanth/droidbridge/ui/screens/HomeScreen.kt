@@ -236,6 +236,7 @@ private fun MacCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = session.detail,
                     style = MaterialTheme.typography.bodyMedium,
