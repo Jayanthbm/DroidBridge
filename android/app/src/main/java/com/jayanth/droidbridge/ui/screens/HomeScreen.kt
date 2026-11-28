@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jayanth.droidbridge.AppState
 import com.jayanth.droidbridge.MacSession
 import com.jayanth.droidbridge.ui.components.BrandMark
@@ -123,8 +124,9 @@ fun HomeScreen(
                             session.mirroring -> "Your display is streaming over the pinned TLS session."
                             else -> "Mirror your screen, send a clipboard, or keep your phone within reach."
                         },
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 22.sp,
                     )
                 }
             }
