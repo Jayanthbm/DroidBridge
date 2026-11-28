@@ -604,7 +604,7 @@ struct DeviceSettingsPanel: View {
 
                 settingRow(
                     title: "Window Frame",
-                    subtitle: "Draw the phone bezel and border around the mirror window"
+                    subtitle: "Draw the phone bezel; off shows a bare screen like scrcpy"
                 ) {
                     toggle(
                         isOn: Binding(

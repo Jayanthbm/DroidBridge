@@ -51,7 +51,8 @@ struct DroidBridgeApp: App {
                     .frame(minWidth: 360, minHeight: 600)
             }
         }
-        .defaultSize(width: 460, height: 840)
+        .defaultSize(width: 400, height: 840)
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
         .restorationBehavior(.disabled)
         .defaultLaunchBehavior(.suppressed)

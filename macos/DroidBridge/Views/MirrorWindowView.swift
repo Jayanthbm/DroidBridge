@@ -9,49 +9,19 @@ struct MirrorWindowView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var isDropTargeted = false
+    @State private var isHovering = false
 
     private var device: PhoneDevice? { model.device(withID: deviceID) }
     private var stream: MirrorStream { model.mirrorStream(for: deviceID) }
     private var isFocused: Bool { controlActiveState == .key && model.focusedDeviceID == deviceID }
-    private var isInputActive: Bool { isFocused && device?.bluetooth == .connected }
-    private var isHIDConnected: Bool { device?.bluetooth == .connected }
     private var isFramed: Bool { device?.settings.showWindowFrame ?? true }
-
-    /// "Click to focus" is only meaningful once the HID bond exists.
-    private var showsFocusHint: Bool { isHIDConnected && !isFocused }
-
-    private var inputStatus: (text: String, color: Color) {
-        if !isHIDConnected { return ("Pair Bluetooth HID", AppTheme.amber) }
-        if isInputActive { return ("Keyboard & Mouse", AppTheme.green) }
-        return ("Click to focus", .secondary)
-    }
-
-    private var stageHint: String {
-        guard isHIDConnected else {
-            return "Pair Bluetooth HID from the DroidBridge hub to send keyboard and mouse input."
-        }
-        return isInputActive
-            ? "Keyboard and pointer input is routed to this phone. Drop a file to send it to Downloads."
-            : "Click the window to route Bluetooth input here."
-    }
 
     var body: some View {
         ZStack {
-            AmbientBackground()
+            Color.black
 
             if let device {
-                VStack(spacing: 0) {
-                    toolbar(device)
-                    stage(device)
-                    navigationBar
-                    FooterBar(
-                        trailing: stream.hasVideo
-                            ? (stream.isLive
-                                ? "Live H.264 · \(stream.width)×\(stream.height)"
-                                : "Stream paused")
-                            : "Waiting for phone stream"
-                    )
-                }
+                stage(device)
                 .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                     var accepted = false
                     for provider in providers {
@@ -93,9 +63,7 @@ struct MirrorWindowView: View {
                 )
             }
         }
-        .frame(minWidth: 360, minHeight: 600)
-        .navigationTitle(device?.name ?? "Phone Mirror")
-        .navigationSubtitle(device?.modelName ?? "")
+        .frame(minWidth: 320, minHeight: 560)
         .onAppear {
             model.focus(deviceID: deviceID)
         }
@@ -121,85 +89,32 @@ struct MirrorWindowView: View {
         }
     }
 
-    // MARK: Toolbar
-
-    private func toolbar(_ device: PhoneDevice) -> some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: isInputActive ? "keyboard.fill" : "keyboard")
-                    .font(.system(size: 10, weight: .semibold))
-                Text(inputStatus.text)
-                    .font(.system(size: 10.5, weight: .semibold))
-            }
-            .foregroundStyle(inputStatus.color)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .glassEffect(.regular, in: .capsule)
-
-            Spacer(minLength: 4)
-
-            Button {
-                model.setAudio(deviceID: deviceID, enabled: !device.settings.audioEnabled)
-            } label: {
-                Image(systemName: device.settings.audioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 26, height: 22)
-            }
-            .buttonStyle(.glass)
-            .help(device.settings.audioEnabled ? "Mute phone audio" : "Unmute phone audio")
-
-            Button {
-                model.syncClipboard(deviceID: deviceID)
-            } label: {
-                Image(systemName: "doc.on.clipboard")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 26, height: 22)
-            }
-            .buttonStyle(.glass)
-            .help("Sync clipboard")
-
-            Button {
-                model.stopMirroring(deviceID: deviceID)
-                dismissWindow(id: "mirror", value: deviceID)
-            } label: {
-                Label("Stop", systemImage: "stop.fill")
-                    .font(.system(size: 10.5, weight: .semibold))
-            }
-            .buttonStyle(DangerGlassButtonStyle())
-            .help("Stop mirroring")
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(.white.opacity(0.07))
-                .frame(height: 1)
-        }
-    }
-
     // MARK: Stage
 
+    /// The window is just the phone, scrcpy style. Navigation controls fade in
+    /// on hover so the frame is never covered while you are looking at the screen.
     private func stage(_ device: PhoneDevice) -> some View {
-        VStack(spacing: 14) {
-            PhoneBezelView(
-                device: device,
-                focused: isFocused,
-                stream: stream,
-                mock: model.isDemoMode,
-                framed: isFramed
-            )
-            .aspectRatio(stream.aspectRatio, contentMode: .fit)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, isFramed ? 24 : 0)
-            .padding(.top, isFramed ? 14 : 0)
-
-            Text(stageHint)
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .padding(.bottom, 4)
-        }
+        PhoneBezelView(
+            device: device,
+            focused: isFocused,
+            stream: stream,
+            mock: model.isDemoMode,
+            framed: isFramed
+        )
+        .aspectRatio(stream.aspectRatio, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            if isHovering {
+                navigationBar
+                    .padding(.bottom, 16)
+                    .transition(.opacity.combined(with: .offset(y: 6)))
+            }
+        }
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.18)) {
+                isHovering = hovering
+            }
+        }
     }
 
     // MARK: Bottom navigation
@@ -212,7 +127,6 @@ struct MirrorWindowView: View {
         }
         .padding(6)
         .glassEffect(.regular, in: .capsule)
-        .padding(.bottom, 12)
     }
 
     private func navButton(_ navigation: HIDNavigation, title: String, symbol: String) -> some View {
