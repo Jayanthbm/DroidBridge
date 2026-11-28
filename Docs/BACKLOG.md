@@ -81,4 +81,6 @@ Items deferred or blocked during phased development are recorded here with conte
   - The Android clipboard toggle defaulted to off because the initial `MacSession` hardcoded `false`; it now defaults on and survives reconnects.
   - `NetworkOnMainThreadException` on clipboard writes closed the socket; clipboard frames and the stop notice now go through the IO scope, and a transport drop no longer stops `MirrorService` or closes the Mac mirror window.
 - Added selectable text (`SelectionContainer`) to the Android home headline, note, and footer so displayed text can be copied.
+- Final acceptance pass after the B-016 fixes, all in one mirroring session: `Screen wake lock held for mirroring` → `Clipboard sent (54 chars)` → `File saved to Downloads`, with zero `Send failed` and zero `Secure session failed` lines. The Mac pasteboard held the exact text selected from the Android app (`Your display is streaming over the pinned TLS session.`), MediaProjection stayed live, the wake lock was still held 44 s later, and `IMG_4469 (3).WEBP` (12,662 bytes) landed in `Downloads/`.
+- The mirror window opened automatically for the phone-initiated session, confirming the per-session auto-open fix (B-009).
 - Phase 6's debugging-off sweep is deferred as B-014 at the developer's request.
