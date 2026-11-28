@@ -21,6 +21,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/**
+ * Semantic status colors kept outside the Material You scheme so an online
+ * session always reads as green, whatever the wallpaper palette generates.
+ */
+object DroidBridgeStatus {
+    val online: Color
+        @Composable
+        get() = if (isSystemInDarkTheme()) Color(0xFF5FE39B) else Color(0xFF0B7A3B)
+}
+
 private val FallbackDark = darkColorScheme(
     primary = Color(0xFFC9C2FF),
     onPrimary = Color(0xFF2B2160),

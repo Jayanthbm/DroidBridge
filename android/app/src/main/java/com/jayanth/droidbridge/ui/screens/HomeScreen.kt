@@ -48,6 +48,7 @@ import com.jayanth.droidbridge.ui.components.BrandMark
 import com.jayanth.droidbridge.ui.components.GlowCard
 import com.jayanth.droidbridge.ui.components.IconTile
 import com.jayanth.droidbridge.ui.components.StatusPill
+import com.jayanth.droidbridge.ui.theme.DroidBridgeStatus
 
 @Composable
 fun HomeScreen(
@@ -89,7 +90,7 @@ fun HomeScreen(
                 },
                 color = when {
                     state.isConnecting -> MaterialTheme.colorScheme.tertiary
-                    session.connected -> MaterialTheme.colorScheme.secondary
+                    session.connected -> DroidBridgeStatus.online
                     else -> MaterialTheme.colorScheme.error
                 },
             )
@@ -230,7 +231,7 @@ private fun MacCard(
                 Text(
                     text = session.name,
                     style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -252,7 +253,7 @@ private fun MacCard(
                     isConnecting -> colors.tertiary
                     !session.connected -> colors.error
                     session.mirroring -> colors.tertiary
-                    else -> colors.secondary
+                    else -> DroidBridgeStatus.online
                 },
             )
         }
@@ -410,7 +411,7 @@ private fun ClipboardCard(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "Sync Clipboard Now",
+                    text = "Sync Now",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
