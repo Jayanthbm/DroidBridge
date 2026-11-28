@@ -20,6 +20,7 @@
 		CB2666E2DD7310F5F7219ED3 /* DroidBridgeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 753C03F4A4D954D650F6B277 /* DroidBridgeApp.swift */; };
 		CB6143D98B298EECCB61558C /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0192DAF75048E77ED3B0FB0 /* PairingView.swift */; };
 		CC2220A6B0CEFB517C7BB7F0 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74F6E1877E7BB7820E01DF15 /* RootView.swift */; };
+		D831EDE186E1D8B6DECE186B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C88A64EE900BE9D4CED39969 /* Assets.xcassets */; };
 		DB721042A006EA8543FB4B82 /* MirrorStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50C577059A3445328FDBBD23 /* MirrorStream.swift */; };
 		E02EA9FE0B1F73A0E1D6F2F3 /* PeerTrustStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3774EB96B770197031D7574E /* PeerTrustStore.swift */; };
 		F3770FF11E8D261896633FD3 /* MenuBarPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E7DCFBBE16CA63BB938258 /* MenuBarPanel.swift */; };
@@ -46,6 +47,7 @@
 		A0192DAF75048E77ED3B0FB0 /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
 		BB00066DA330BAD04235F40B /* HubView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubView.swift; sourceTree = "<group>"; };
 		C185732F0552DF1FFD487E8A /* EmptyStateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyStateView.swift; sourceTree = "<group>"; };
+		C88A64EE900BE9D4CED39969 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		CE0EC3773E05116251CC0A7E /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		E0C2857ACAE120CECF091DED /* MacIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacIdentity.swift; sourceTree = "<group>"; };
 		E1096A49F87BA852FC5DF006 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
@@ -57,6 +59,7 @@
 		13B35E5D5298C038FE8054DC /* DroidBridge */ = {
 			isa = PBXGroup;
 			children = (
+				C88A64EE900BE9D4CED39969 /* Assets.xcassets */,
 				FE9D7F91682E5B6BB0AEFB68 /* DroidBridge-Bridging-Header.h */,
 				25E631C19E44A543080F575C /* DroidBridge.entitlements */,
 				753C03F4A4D954D650F6B277 /* DroidBridgeApp.swift */,
@@ -147,6 +150,7 @@
 			buildConfigurationList = C2988F0B8C63BD738EED8A76 /* Build configuration list for PBXNativeTarget "DroidBridge" */;
 			buildPhases = (
 				D04B7EA71C5F92EA4EE74830 /* Sources */,
+				679997025E3439F83B043A78 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -192,6 +196,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		679997025E3439F83B043A78 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D831EDE186E1D8B6DECE186B /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		D04B7EA71C5F92EA4EE74830 /* Sources */ = {

@@ -24,6 +24,10 @@ struct ConnectedPeer: Sendable {
     let osVersion: String
     let battery: Int
     let fingerprint: String
+    let manufacturer: String?
+    let screenWidth: Int?
+    let screenHeight: Int?
+    let densityDpi: Int?
 }
 
 enum LanServerEvent: Sendable {
@@ -451,7 +455,11 @@ final class LanServer {
             model: hello.model,
             osVersion: hello.osVersion ?? "Android",
             battery: hello.battery ?? 0,
-            fingerprint: fingerprint
+            fingerprint: fingerprint,
+            manufacturer: hello.manufacturer,
+            screenWidth: hello.screenWidth,
+            screenHeight: hello.screenHeight,
+            densityDpi: hello.densityDpi
         )
         eventHandler?(.pairingEnded(session.id))
         eventHandler?(.connected(connected))

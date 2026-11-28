@@ -70,6 +70,21 @@ struct HubView: View {
 
     private func sidebar(selection: Binding<String?>) -> some View {
         VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                BrandMark(size: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("DroidBridge")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text("Local session")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
             List(selection: selection) {
                 Section {
                     ForEach(model.devices) { device in
@@ -199,6 +214,10 @@ struct DeviceDetailView: View {
                         header(device)
                         actions(device)
 
+                        SectionLabel(text: "Capabilities")
+                            .padding(.leading, 4)
+                            .padding(.bottom, -8)
+
                         if showSettings {
                             DeviceSettingsPanel(
                                 device: device,
@@ -207,6 +226,7 @@ struct DeviceDetailView: View {
                                 onAutoSyncChange: { model.setAutoSync(deviceID: device.id, enabled: $0) },
                                 onAutoReconnectChange: { model.setAutoReconnect(deviceID: device.id, enabled: $0) },
                                 onKeepAwakeChange: { model.setKeepAwake(deviceID: device.id, enabled: $0) },
+                                onWindowFrameChange: { model.setWindowFrame(deviceID: device.id, enabled: $0) },
                                 onDone: {
                                     withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                                         showSettings = false
@@ -240,106 +260,159 @@ struct DeviceDetailView: View {
     }
 
     private func header(_ device: PhoneDevice) -> some View {
-        HStack(alignment: .top, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(device.name)
-                    .font(.system(size: 24, weight: .semibold, design: .rounded))
-                Text("\(device.modelName) · \(device.androidVersion) · \(device.batteryLevel)% battery")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                Text("Ready for mirroring, keyboard and mouse control, and clipboard sync.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 2)
-            }
+        GlassCard(padding: 20, cornerRadius: 22) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 14) {
+                    BrandMark(size: 44)
 
-            Spacer(minLength: 8)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(device.name)
+                            .font(.system(size: 22, weight: .semibold, design: .rounded))
+                            .lineLimit(1)
+                        Text(device.hardwareSummary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
 
-            VStack(alignment: .trailing, spacing: 8) {
-                HStack(spacing: 7) {
-                    StatusPill(
-                        label: device.wiFi == .connected ? "Wi-Fi TLS" : device.wiFi.label,
-                        color: device.wiFi == .connected ? AppTheme.green : AppTheme.amber
-                    )
-                    StatusPill(
-                        label: device.bluetooth == .connected ? "BT Classic HID" : device.bluetooth.label,
-                        color: device.bluetooth == .connected ? AppTheme.green : AppTheme.amber
-                    )
+                    Spacer(minLength: 8)
+
+                    HStack(spacing: 7) {
+                        StatusPill(
+                            label: device.wiFi == .connected ? "Wi-Fi TLS" : device.wiFi.label,
+                            color: device.wiFi == .connected ? AppTheme.green : AppTheme.amber
+                        )
+                        StatusPill(
+                            label: device.bluetooth == .connected ? "BT Classic HID" : device.bluetooth.label,
+                            color: device.bluetooth == .connected ? AppTheme.green : AppTheme.amber
+                        )
+                    }
                 }
-                Text(device.bluetoothAddress.map { "HID \($0) · pinned TLS 1.3" } ?? "Pinned TLS 1.3 · secure session")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.tertiary)
+
+                Rectangle()
+                    .fill(.white.opacity(0.07))
+                    .frame(height: 1)
+
+                HStack(spacing: 0) {
+                    metric("Battery", "\(device.batteryLevel)%")
+                    metricDivider
+                    metric("Display", device.displaySummary ?? "—")
+                    metricDivider
+                    metric("Transport", device.bluetooth == .connected ? "TLS 1.3 + HID" : "Pinned TLS 1.3")
+                    Spacer(minLength: 0)
+                    metric("Session", device.connectionSummary, alignment: .trailing)
+                }
             }
         }
     }
 
+    private func metric(_ label: String, _ value: String, alignment: HorizontalAlignment = .leading) -> some View {
+        VStack(alignment: alignment, spacing: 3) {
+            Text(label.uppercased())
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(.tertiary)
+            Text(value)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.primary.opacity(0.9))
+                .lineLimit(1)
+        }
+        .frame(minWidth: 96, alignment: alignment == .trailing ? .trailing : .leading)
+    }
+
+    private var metricDivider: some View {
+        Rectangle()
+            .fill(.white.opacity(0.07))
+            .frame(width: 1, height: 24)
+            .padding(.horizontal, 14)
+    }
+
     private func actions(_ device: PhoneDevice) -> some View {
-        HStack(spacing: 9) {
-            Button {
-                model.startMirroring(deviceID: device.id)
-                openWindow(id: "mirror", value: device.id)
-            } label: {
-                Label("Start Mirroring", systemImage: "play.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
-            }
-            .buttonStyle(.glassProminent)
-            .controlSize(.large)
-            .tint(AppTheme.accent)
-
-            Button {
-                model.syncClipboard(deviceID: device.id)
-            } label: {
-                Label("Sync Clipboard", systemImage: "doc.on.clipboard")
-                    .font(.system(size: 12.5, weight: .medium))
-            }
-            .buttonStyle(.glass)
-            .controlSize(.large)
-
-            Button {
-                isImportingFiles = true
-            } label: {
-                Label("Send File", systemImage: "arrow.up.doc")
-                    .font(.system(size: 12.5, weight: .medium))
-            }
-            .buttonStyle(.glass)
-            .controlSize(.large)
-            .help("Send a file to the phone's Downloads folder over Wi-Fi")
-
-            if device.bluetooth != .connected {
+        VStack(spacing: 10) {
+            HStack(spacing: 9) {
                 Button {
-                    model.beginBluetoothSetup(deviceID: device.id)
+                    model.startMirroring(deviceID: device.id)
+                    openWindow(id: "mirror", value: device.id)
                 } label: {
-                    Label("Bluetooth Setup", systemImage: "keyboard.badge.ellipsis")
+                    Label("Start Mirroring", systemImage: "play.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .fixedSize()
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+                .tint(AppTheme.accent)
+
+                Button {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                        showSettings.toggle()
+                    }
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
                         .font(.system(size: 12.5, weight: .medium))
+                        .fixedSize()
                 }
                 .buttonStyle(.glass)
                 .controlSize(.large)
-                .tint(AppTheme.violet)
-                .help("Pair this Mac as a Bluetooth keyboard and mouse")
-            }
+                .tint(showSettings ? AppTheme.accent : .primary)
 
-            Button {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                    showSettings.toggle()
+                Spacer(minLength: 8)
+
+                Button {
+                    model.disconnect(deviceID: device.id)
+                } label: {
+                    Label("Disconnect", systemImage: "xmark")
+                        .labelStyle(.titleAndIcon)
+                        .fixedSize()
                 }
-            } label: {
-                Label("Settings", systemImage: "gearshape")
-                    .font(.system(size: 12.5, weight: .medium))
+                .buttonStyle(DangerGlassButtonStyle())
+                .controlSize(.large)
             }
-            .buttonStyle(.glass)
-            .controlSize(.large)
-            .tint(showSettings ? AppTheme.accent : .primary)
 
-            Spacer(minLength: 4)
+            HStack(spacing: 9) {
+                Button {
+                    model.syncClipboard(deviceID: device.id)
+                } label: {
+                    Label("Sync Clipboard", systemImage: "doc.on.clipboard")
+                        .font(.system(size: 12, weight: .medium))
+                        .fixedSize()
+                }
+                .buttonStyle(.glass)
+                .controlSize(.regular)
 
-            Button {
-                model.disconnect(deviceID: device.id)
-            } label: {
-                Label("Disconnect", systemImage: "xmark")
-                    .labelStyle(.titleAndIcon)
+                Button {
+                    isImportingFiles = true
+                } label: {
+                    Label("Send File", systemImage: "arrow.up.doc")
+                        .font(.system(size: 12, weight: .medium))
+                        .fixedSize()
+                }
+                .buttonStyle(.glass)
+                .controlSize(.regular)
+                .help("Send a file to the phone's Downloads folder over Wi-Fi")
+
+                if device.bluetooth != .connected {
+                    Button {
+                        model.beginBluetoothSetup(deviceID: device.id)
+                    } label: {
+                        Label("Bluetooth Setup", systemImage: "keyboard.badge.ellipsis")
+                            .font(.system(size: 12, weight: .medium))
+                            .fixedSize()
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.regular)
+                    .tint(AppTheme.violet)
+                    .help("Pair this Mac as a Bluetooth keyboard and mouse")
+                }
+
+                Spacer(minLength: 0)
+
+                Text(device.bluetooth == .connected
+                     ? "Keyboard and mouse are live on this phone"
+                     : "Pair Bluetooth HID to control this phone")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
-            .buttonStyle(DangerGlassButtonStyle())
-            .controlSize(.large)
         }
     }
 
@@ -447,6 +520,7 @@ struct DeviceSettingsPanel: View {
     let onAutoSyncChange: @MainActor @Sendable (Bool) -> Void
     let onAutoReconnectChange: @MainActor @Sendable (Bool) -> Void
     let onKeepAwakeChange: @MainActor @Sendable (Bool) -> Void
+    let onWindowFrameChange: @MainActor @Sendable (Bool) -> Void
     let onDone: @MainActor @Sendable () -> Void
 
     var body: some View {
@@ -522,6 +596,20 @@ struct DeviceSettingsPanel: View {
                         isOn: Binding(
                             get: { device.settings.autoReconnect },
                             set: onAutoReconnectChange
+                        )
+                    )
+                }
+
+                divider
+
+                settingRow(
+                    title: "Window Frame",
+                    subtitle: "Draw the phone bezel and border around the mirror window"
+                ) {
+                    toggle(
+                        isOn: Binding(
+                            get: { device.settings.showWindowFrame },
+                            set: onWindowFrameChange
                         )
                     )
                 }

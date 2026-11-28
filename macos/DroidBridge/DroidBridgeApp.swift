@@ -56,7 +56,7 @@ struct DroidBridgeApp: App {
         .restorationBehavior(.disabled)
         .defaultLaunchBehavior(.suppressed)
 
-        MenuBarExtra("DroidBridge", systemImage: "iphone.gen3.radiowaves.left.and.right") {
+        MenuBarExtra("DroidBridge", systemImage: "laptopcomputer.and.iphone") {
             MenuBarPanel()
                 .environment(model)
         }

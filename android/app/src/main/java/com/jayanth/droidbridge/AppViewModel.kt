@@ -137,7 +137,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         link.sendClipboard(text)
         state = state.copy(
-            session = state.session.copy(lastClipboardSync = "Just now"),
+            session = state.session.copy(
+                lastClipboardSync = "Just now",
+                clipboardPreview = text,
+                clipboardDirection = "Sent to your Mac",
+            ),
             message = "Clipboard sent to your Mac.",
         )
     }
@@ -288,12 +292,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
 
             is LinkEvent.ClipboardReceived -> state = state.copy(
-                session = state.session.copy(lastClipboardSync = "Just now"),
+                session = state.session.copy(
+                    lastClipboardSync = "Just now",
+                    clipboardPreview = event.text,
+                    clipboardDirection = "Received from your Mac",
+                ),
                 message = "Clipboard updated from your Mac.",
             )
 
-            LinkEvent.ClipboardSent -> state = state.copy(
-                session = state.session.copy(lastClipboardSync = "Just now"),
+            is LinkEvent.ClipboardSent -> state = state.copy(
+                session = state.session.copy(
+                    lastClipboardSync = "Just now",
+                    clipboardPreview = event.text,
+                    clipboardDirection = "Sent to your Mac",
+                ),
             )
 
             is LinkEvent.FileReceived -> state = state.copy(

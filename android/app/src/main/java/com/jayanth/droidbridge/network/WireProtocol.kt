@@ -53,6 +53,11 @@ object WireProtocol {
         paired: Boolean,
         battery: Int,
         osVersion: String,
+        manufacturer: String,
+        screenWidth: Int,
+        screenHeight: Int,
+        densityDpi: Int,
+        sdkInt: Int,
     ): ByteArray {
         val json = JSONObject()
             .put("kind", "hello")
@@ -65,6 +70,13 @@ object WireProtocol {
             .put("paired", paired)
             .put("battery", battery)
             .put("osVersion", osVersion)
+            // Device facts the Mac shows in its hub: these are ordinary public
+            // Build/DisplayMetrics values, no privileged access needed.
+            .put("manufacturer", manufacturer)
+            .put("screenWidth", screenWidth)
+            .put("screenHeight", screenHeight)
+            .put("densityDpi", densityDpi)
+            .put("sdkInt", sdkInt)
         return frame(TYPE_HELLO, json.toString().toByteArray(Charsets.UTF_8))
     }
 

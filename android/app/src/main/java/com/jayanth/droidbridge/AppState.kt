@@ -55,6 +55,8 @@ data class MacSession(
     val connected: Boolean = true,
     val clipboardSync: Boolean = true,
     val lastClipboardSync: String = "Just now",
+    val clipboardPreview: String? = null,
+    val clipboardDirection: String? = null,
     val mirroring: Boolean = false,
 )
 

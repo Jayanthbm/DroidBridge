@@ -40,6 +40,11 @@ struct WireHello: Codable, Sendable {
     var paired: Bool
     var battery: Int?
     var osVersion: String?
+    var manufacturer: String?
+    var screenWidth: Int?
+    var screenHeight: Int?
+    var densityDpi: Int?
+    var sdkInt: Int?
 
     enum CodingKeys: String, CodingKey {
         case kind
@@ -52,6 +57,11 @@ struct WireHello: Codable, Sendable {
         case paired
         case battery
         case osVersion
+        case manufacturer
+        case screenWidth
+        case screenHeight
+        case densityDpi
+        case sdkInt
     }
 }
 

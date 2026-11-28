@@ -12,6 +12,56 @@ enum AppTheme {
     static let teal = Color(red: 0.24, green: 0.78, blue: 0.86)
 }
 
+// MARK: - Brand mark
+
+/// The DroidBridge mark, drawn with the same shapes as the Android launcher
+/// icon: a navy squircle holding a lavender screen with a mint base bar.
+struct BrandMark: View {
+    var size: CGFloat = 34
+
+    private var radius: CGFloat { size * 0.28 }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.11, green: 0.13, blue: 0.22),
+                            Color(red: 0.05, green: 0.06, blue: 0.11)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+
+            VStack(spacing: size * 0.07) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: size * 0.09, style: .continuous)
+                        .fill(Color(red: 0.49, green: 0.42, blue: 1.0))
+                    RoundedRectangle(cornerRadius: size * 0.06, style: .continuous)
+                        .fill(.white)
+                        .padding(size * 0.055)
+                    RoundedRectangle(cornerRadius: size * 0.045, style: .continuous)
+                        .fill(Color(red: 0.08, green: 0.10, blue: 0.18))
+                        .padding(size * 0.125)
+                }
+                .frame(width: size * 0.63, height: size * 0.45)
+
+                Capsule()
+                    .fill(Color(red: 0.56, green: 0.95, blue: 0.89))
+                    .frame(width: size * 0.42, height: size * 0.06)
+            }
+        }
+        .frame(width: size, height: size)
+        .overlay {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(.white.opacity(0.10), lineWidth: 1)
+        }
+        .shadow(color: AppTheme.accent.opacity(0.25), radius: size * 0.22, y: size * 0.08)
+    }
+}
+
 // MARK: - Ambient background
 
 struct AmbientBackground: View {

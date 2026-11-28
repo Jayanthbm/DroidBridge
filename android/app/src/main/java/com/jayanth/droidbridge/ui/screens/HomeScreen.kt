@@ -3,6 +3,7 @@ package com.jayanth.droidbridge.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -195,7 +197,10 @@ fun HomeScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            BluetoothKeyboardCard(onOpenBluetoothSettings = onOpenBluetoothSettings)
+            BluetoothKeyboardCard(
+                macName = session.name,
+                onOpenBluetoothSettings = onOpenBluetoothSettings,
+            )
 
             Spacer(Modifier.height(12.dp))
             SelectionContainer {
@@ -360,7 +365,7 @@ private fun ClipboardCard(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "Copy on one device, paste on the other.",
+                    text = "Copied text follows you between both devices.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )
@@ -420,11 +425,48 @@ private fun ClipboardCard(
                 )
             }
         }
+
+        Spacer(Modifier.height(10.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    colors.surfaceContainerHigh.copy(alpha = 0.55f),
+                    RoundedCornerShape(14.dp),
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Column {
+                Text(
+                    text = session.clipboardDirection ?: "Nothing synced yet",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = session.clipboardPreview?.let { preview ->
+                        "\u201C${preview.lineSequence().first().take(90)}\u201D"
+                    } ?: "Copy text on either device and it appears here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (session.clipboardPreview == null) {
+                        colors.onSurfaceVariant
+                    } else {
+                        colors.onSurface
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun BluetoothKeyboardCard(onOpenBluetoothSettings: () -> Unit) {
+private fun BluetoothKeyboardCard(
+    macName: String,
+    onOpenBluetoothSettings: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     GlowCard(contentPadding = PaddingValues(18.dp)) {
         Row(
@@ -443,7 +485,7 @@ private fun BluetoothKeyboardCard(onOpenBluetoothSettings: () -> Unit) {
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "Pair your Mac as a Bluetooth keyboard and mouse. No Accessibility Service and no ADB.",
+                    text = "Use your Mac's keyboard and trackpad on this phone.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )
@@ -455,39 +497,63 @@ private fun BluetoothKeyboardCard(onOpenBluetoothSettings: () -> Unit) {
             color = colors.outlineVariant.copy(alpha = 0.4f),
         )
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        StepRow(number = "1", text = "Open Bluetooth settings on this phone.")
+        Spacer(Modifier.height(9.dp))
+        StepRow(number = "2", text = "Tap \u201C$macName\u201D under Paired devices.")
+
+        Spacer(Modifier.height(14.dp))
+
+        OutlinedButton(
+            onClick = onOpenBluetoothSettings,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(
+                width = 1.dp,
+                color = colors.outlineVariant.copy(alpha = 0.7f),
+            ),
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "Pair once in Android Bluetooth settings.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-            OutlinedButton(
-                onClick = onOpenBluetoothSettings,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = colors.outlineVariant.copy(alpha = 0.7f),
-                ),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bluetooth,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Bluetooth Settings",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.Bluetooth,
+                contentDescription = null,
+                modifier = Modifier.size(17.dp),
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = "Open Bluetooth Settings",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
+    }
+}
+
+@Composable
+private fun StepRow(number: String, text: String) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .background(colors.secondaryContainer.copy(alpha = 0.7f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = number,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSecondaryContainer,
+            )
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
     }
 }
 

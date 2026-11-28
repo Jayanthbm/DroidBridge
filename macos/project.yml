@@ -46,6 +46,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jayanth.droidbridge
         PRODUCT_NAME: DroidBridge
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         COMBINE_HIDPI_IMAGES: YES
         SWIFT_OBJC_BRIDGING_HEADER: DroidBridge/DroidBridge-Bridging-Header.h

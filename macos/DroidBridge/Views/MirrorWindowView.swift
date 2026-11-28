@@ -14,6 +14,26 @@ struct MirrorWindowView: View {
     private var stream: MirrorStream { model.mirrorStream(for: deviceID) }
     private var isFocused: Bool { controlActiveState == .key && model.focusedDeviceID == deviceID }
     private var isInputActive: Bool { isFocused && device?.bluetooth == .connected }
+    private var isHIDConnected: Bool { device?.bluetooth == .connected }
+    private var isFramed: Bool { device?.settings.showWindowFrame ?? true }
+
+    /// "Click to focus" is only meaningful once the HID bond exists.
+    private var showsFocusHint: Bool { isHIDConnected && !isFocused }
+
+    private var inputStatus: (text: String, color: Color) {
+        if !isHIDConnected { return ("Pair Bluetooth HID", AppTheme.amber) }
+        if isInputActive { return ("Keyboard & Mouse", AppTheme.green) }
+        return ("Click to focus", .secondary)
+    }
+
+    private var stageHint: String {
+        guard isHIDConnected else {
+            return "Pair Bluetooth HID from the DroidBridge hub to send keyboard and mouse input."
+        }
+        return isInputActive
+            ? "Keyboard and pointer input is routed to this phone. Drop a file to send it to Downloads."
+            : "Click the window to route Bluetooth input here."
+    }
 
     var body: some View {
         ZStack {
@@ -108,10 +128,10 @@ struct MirrorWindowView: View {
             HStack(spacing: 6) {
                 Image(systemName: isInputActive ? "keyboard.fill" : "keyboard")
                     .font(.system(size: 10, weight: .semibold))
-                Text(isInputActive ? "Keyboard & Mouse" : (isFocused ? "Pair Bluetooth HID" : "Click to focus"))
+                Text(inputStatus.text)
                     .font(.system(size: 10.5, weight: .semibold))
             }
-            .foregroundStyle(isInputActive ? AppTheme.green : (isFocused ? AppTheme.amber : .secondary))
+            .foregroundStyle(inputStatus.color)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .glassEffect(.regular, in: .capsule)
@@ -162,15 +182,19 @@ struct MirrorWindowView: View {
 
     private func stage(_ device: PhoneDevice) -> some View {
         VStack(spacing: 14) {
-            PhoneBezelView(device: device, focused: isFocused, stream: stream, mock: model.isDemoMode)
-                .aspectRatio(stream.aspectRatio, contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 24)
-                .padding(.top, 14)
+            PhoneBezelView(
+                device: device,
+                focused: isFocused,
+                stream: stream,
+                mock: model.isDemoMode,
+                framed: isFramed
+            )
+            .aspectRatio(stream.aspectRatio, contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, isFramed ? 24 : 0)
+            .padding(.top, isFramed ? 14 : 0)
 
-            Text(isInputActive
-                 ? "Keyboard and pointer input is routed to this phone. Drop a file to send it to Downloads."
-                 : (isFocused ? "Pair Bluetooth HID from the DroidBridge hub to send input." : "Click the window to route Bluetooth input here."))
+            Text(stageHint)
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
                 .padding(.bottom, 4)
@@ -215,6 +239,7 @@ struct PhoneBezelView: View {
     let focused: Bool
     let stream: MirrorStream
     let mock: Bool
+    var framed: Bool = true
 
     private struct MockApp: Identifiable {
         let id: String
@@ -234,33 +259,40 @@ struct PhoneBezelView: View {
         MockApp(id: "settings", symbol: "gearshape.fill", name: "Settings", tint: .gray)
     ]
 
+    private var outerRadius: CGFloat { framed ? 42 : 14 }
+    private var screenRadius: CGFloat { framed ? 36 : 10 }
+    private var bezelInset: CGFloat { framed ? 7 : 0 }
+
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 42, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.16, green: 0.17, blue: 0.21),
-                            Color(red: 0.07, green: 0.08, blue: 0.10)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
+            if framed {
+                RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.16, green: 0.17, blue: 0.21),
+                                Color(red: 0.07, green: 0.08, blue: 0.10)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 42, style: .continuous)
-                        .strokeBorder(.white.opacity(0.14), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.55), radius: 34, y: 18)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+                            .strokeBorder(.white.opacity(0.14), lineWidth: 1)
+                    }
+                    .shadow(color: .black.opacity(0.55), radius: 34, y: 18)
+            }
 
             screen
-                .padding(7)
-                .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
+                .padding(bezelInset)
+                .clipShape(RoundedRectangle(cornerRadius: screenRadius, style: .continuous))
 
-            if !focused {
-                RoundedRectangle(cornerRadius: 36, style: .continuous)
+            // The focus hint appears only when Bluetooth input can actually be routed.
+            if device.bluetooth == .connected && !focused {
+                RoundedRectangle(cornerRadius: screenRadius, style: .continuous)
                     .fill(.black.opacity(0.22))
-                    .padding(7)
+                    .padding(bezelInset)
                     .overlay {
                         Text("Click to focus")
                             .font(.system(size: 11, weight: .semibold))

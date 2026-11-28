@@ -55,6 +55,8 @@ struct DeviceSettings: Hashable, Codable {
     var autoSyncClipboard: Bool = true
     var autoReconnect: Bool = true
     var keepAwake: Bool = true
+    /// Draw the phone bezel and window border around the mirrored display.
+    var showWindowFrame: Bool = true
 }
 
 struct PhoneDevice: Identifiable, Hashable {
@@ -68,6 +70,27 @@ struct PhoneDevice: Identifiable, Hashable {
     var bluetoothAddress: String? = nil
     var settings: DeviceSettings = DeviceSettings()
     var lastClipboardSync: Date? = nil
+    // Device facts the phone reports in its hello (all public Android values).
+    var manufacturer: String = ""
+    var screenWidth: Int = 0
+    var screenHeight: Int = 0
+    var densityDpi: Int = 0
+
+    /// "1080 × 2400 · 420 dpi", or nil until the phone has reported its display.
+    var displaySummary: String? {
+        guard screenWidth > 0, screenHeight > 0 else { return nil }
+        let shortSide = min(screenWidth, screenHeight)
+        let longSide = max(screenWidth, screenHeight)
+        return densityDpi > 0
+            ? "\(shortSide) × \(longSide) · \(densityDpi) dpi"
+            : "\(shortSide) × \(longSide)"
+    }
+
+    /// "SM-S928B · Android 15", the compact hardware line used in the hub.
+    var hardwareSummary: String {
+        let model = modelName.isEmpty ? "Android" : modelName
+        return "\(model) · \(androidVersion)"
+    }
 
     var connectionSummary: String {
         switch (wiFi, bluetooth) {
@@ -327,7 +350,11 @@ final class AppModel {
                 batteryLevel: peer.battery > 0 ? peer.battery : 100,
                 wiFi: .connected,
                 bluetooth: bluetoothHID.isConnected(deviceID: peer.deviceID) ? .connected : .idle,
-                bluetoothAddress: bluetoothHID.address(for: peer.deviceID)
+                bluetoothAddress: bluetoothHID.address(for: peer.deviceID),
+                manufacturer: peer.manufacturer ?? "",
+                screenWidth: peer.screenWidth ?? 0,
+                screenHeight: peer.screenHeight ?? 0,
+                densityDpi: peer.densityDpi ?? 0
             )
             if let index = devices.firstIndex(where: { $0.id == peer.deviceID }) {
                 device.settings = devices[index].settings
@@ -538,6 +565,14 @@ final class AppModel {
 
     func setAutoReconnect(deviceID: String, enabled: Bool) {
         update(deviceID) { $0.settings.autoReconnect = enabled }
+    }
+
+    func setWindowFrame(deviceID: String, enabled: Bool) {
+        update(deviceID) { $0.settings.showWindowFrame = enabled }
+        showToast(
+            enabled ? "Phone frame shown around the mirror" : "Phone frame hidden for an edge-to-edge mirror",
+            symbol: enabled ? "rectangle.inset.filled" : "rectangle"
+        )
     }
 
     func setKeepAwake(deviceID: String, enabled: Bool) {

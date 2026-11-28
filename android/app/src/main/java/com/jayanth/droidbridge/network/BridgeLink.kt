@@ -33,7 +33,7 @@ sealed interface LinkEvent {
     data class Disconnected(val reason: String, val willReconnect: Boolean) : LinkEvent
     data class Failed(val message: String) : LinkEvent
     data class ClipboardReceived(val text: String) : LinkEvent
-    data object ClipboardSent : LinkEvent
+    data class ClipboardSent(val text: String) : LinkEvent
     data class FileReceived(val name: String) : LinkEvent
 }
 
@@ -155,7 +155,7 @@ class BridgeLink(
         // UI callbacks run on the main thread; a blocking socket write there
         // throws NetworkOnMainThreadException and would tear down the session.
         scope.launch { send(frame) }
-        emit(LinkEvent.ClipboardSent)
+        emit(LinkEvent.ClipboardSent(text))
     }
 
     /**
@@ -170,7 +170,7 @@ class BridgeLink(
         lastClipboardFingerprint = fingerprint
         val frame = WireProtocol.clipboard(text, localFingerprint ?: "android")
         scope.launch { send(frame) }
-        emit(LinkEvent.ClipboardSent)
+        emit(LinkEvent.ClipboardSent(text))
     }
 
     private fun applyClipboard(text: String) {
@@ -262,15 +262,32 @@ class BridgeLink(
                 val trusted = trust.load()?.fingerprint == hello.fingerprint
                 val ownFingerprint = localFingerprint ?: error("Local identity unavailable")
                 val paired = trusted
+                val metrics = appContext.resources.displayMetrics
+                // The app window excludes the system bars; the Mac wants the real
+                // panel size, which maximumWindowMetrics reports without any
+                // privileged access.
+                val bounds = appContext
+                    .getSystemService(android.view.WindowManager::class.java)
+                    ?.maximumWindowMetrics
+                    ?.bounds
+                val screenWidth = bounds?.width() ?: metrics.widthPixels
+                val screenHeight = bounds?.height() ?: metrics.heightPixels
+                val manufacturer = android.os.Build.MANUFACTURER
+                    .replaceFirstChar { it.uppercase() }
                 send(
                     WireProtocol.hello(
                         deviceId = ownFingerprint.take(16),
-                        name = android.os.Build.MODEL,
+                        name = "$manufacturer ${android.os.Build.MODEL}",
                         model = android.os.Build.MODEL,
                         fingerprint = ownFingerprint,
                         paired = paired,
                         battery = batteryLevel(),
                         osVersion = "Android ${android.os.Build.VERSION.RELEASE}",
+                        manufacturer = manufacturer,
+                        screenWidth = screenWidth,
+                        screenHeight = screenHeight,
+                        densityDpi = metrics.densityDpi,
+                        sdkInt = android.os.Build.VERSION.SDK_INT,
                     ),
                 )
 
