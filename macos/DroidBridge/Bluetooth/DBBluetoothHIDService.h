@@ -24,6 +24,14 @@ NS_ASSUME_NONNULL_BEGIN
 /// Sends a HID input report. Payload excludes the 0xA1/report-ID prefix.
 - (BOOL)sendReportID:(uint8_t)reportID payload:(NSData *)payload toAddress:(NSString *)address;
 
+/// YES when macOS still holds a Classic ACL link to the address, even if this
+/// process has no HID channels for it (a session left over from an old launch).
+- (BOOL)isHostConnectedToAddress:(NSString *)address;
+
+/// Best-effort drop of a stale HID ACL so the phone stops showing this Mac as
+/// connected and can open a fresh pair of channels.
+- (void)closeHostConnectionToAddress:(NSString *)address;
+
 @end
 
 NS_ASSUME_NONNULL_END

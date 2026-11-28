@@ -12,6 +12,9 @@ final class BluetoothInputRouter {
     private let hid: BluetoothHIDController
     var focusedDeviceID: () -> String?
     var phoneWidth: (String) -> Int
+    /// Shape of the phone panel, used to derive where the mirrored screen sits
+    /// inside the window without relying on AppKit hit-testing.
+    var phoneAspect: (String) -> CGFloat
 
     private var monitor: Any?
     private var pressedKeys: Set<UInt8> = []
@@ -26,11 +29,13 @@ final class BluetoothInputRouter {
     init(
         hid: BluetoothHIDController,
         focusedDeviceID: @escaping () -> String?,
-        phoneWidth: @escaping (String) -> Int
+        phoneWidth: @escaping (String) -> Int,
+        phoneAspect: @escaping (String) -> CGFloat
     ) {
         self.hid = hid
         self.focusedDeviceID = focusedDeviceID
         self.phoneWidth = phoneWidth
+        self.phoneAspect = phoneAspect
     }
 
     func install() {
@@ -76,17 +81,17 @@ final class BluetoothInputRouter {
         case .keyDown, .keyUp, .flagsChanged:
             return handleKeyboard(event, deviceID: deviceID)
         case .scrollWheel:
-            guard isOverStage(event) else { return event }
+            guard isOverStage(event, deviceID: deviceID) else { return event }
             lastDeviceID = deviceID
             sendMouse(deviceID: deviceID, wheel: Int8(clamping: Int(event.scrollingDeltaY.rounded())))
             return nil
         case .mouseMoved, .leftMouseDragged, .otherMouseDragged:
-            guard isOverStage(event) || leftButtonDown || middleButtonDown else { return event }
+            guard isOverStage(event, deviceID: deviceID) || leftButtonDown || middleButtonDown else { return event }
             lastDeviceID = deviceID
             sendPointerDelta(event, deviceID: deviceID)
             return nil
         case .leftMouseDown:
-            guard isOverStage(event) else { return event }
+            guard isOverStage(event, deviceID: deviceID) else { return event }
             lastDeviceID = deviceID
             leftButtonDown = true
             sendPointerDelta(event, deviceID: deviceID)
@@ -97,7 +102,7 @@ final class BluetoothInputRouter {
             sendPointerDelta(event, deviceID: deviceID)
             return nil
         case .otherMouseDown:
-            guard isOverStage(event) else { return event }
+            guard isOverStage(event, deviceID: deviceID) else { return event }
             lastDeviceID = deviceID
             middleButtonDown = true
             sendPointerDelta(event, deviceID: deviceID)
@@ -108,7 +113,7 @@ final class BluetoothInputRouter {
             sendPointerDelta(event, deviceID: deviceID)
             return nil
         case .rightMouseDown:
-            guard isOverStage(event) else { return event }
+            guard isOverStage(event, deviceID: deviceID) else { return event }
             lastDeviceID = deviceID
             rightBackDown = true
             hid.sendNavigation(.back, to: deviceID)
@@ -184,8 +189,8 @@ final class BluetoothInputRouter {
         // Use the displayed phone surface, not the whole window: the video is
         // letterboxed inside the window, so window width overstates it and
         // makes the pointer travel at roughly half speed.
-        let hitView = event.window?.contentView?.hitTest(event.locationInWindow)
-        let stageWidth = max(hitView?.bounds.width ?? event.window?.contentView?.bounds.width ?? 400, 1)
+        let contentSize = event.window?.contentView?.bounds.size ?? CGSize(width: 400, height: 840)
+        let stageWidth = max(stageRect(deviceID, in: contentSize).width, 1)
         let width = max(phoneWidth(deviceID), 1)
         let scale = min(max(CGFloat(width) / stageWidth, 1.0), 6.0)
         residualX += event.deltaX * scale
@@ -208,10 +213,30 @@ final class BluetoothInputRouter {
         _ = hid.sendMouse(MouseReport(buttons: buttons, wheel: wheel), to: deviceID)
     }
 
-    private func isOverStage(_ event: NSEvent) -> Bool {
+    /// The aspect-fit rect of the phone inside the mirror window. Computing it
+    /// from the panel shape keeps pointer routing independent of whichever
+    /// SwiftUI view happens to be on top at the cursor position.
+    private func stageRect(_ deviceID: String, in size: CGSize) -> CGRect {
+        let aspect = phoneAspect(deviceID)
+        guard aspect > 0, size.width > 1, size.height > 1 else { return .zero }
+        var width = size.width
+        var height = width / aspect
+        if height > size.height {
+            height = size.height
+            width = height * aspect
+        }
+        return CGRect(
+            x: (size.width - width) / 2,
+            y: (size.height - height) / 2,
+            width: width,
+            height: height
+        )
+    }
+
+    private func isOverStage(_ event: NSEvent, deviceID: String) -> Bool {
         guard let window = event.window, let content = window.contentView else { return false }
         let point = content.convert(event.locationInWindow, from: nil)
-        guard let hit = content.hitTest(point) else { return false }
-        return hit.identifier?.rawValue == "DroidBridgeVideoStage"
+        let rect = stageRect(deviceID, in: content.bounds.size).insetBy(dx: -2, dy: -2)
+        return !rect.isEmpty && rect.contains(point)
     }
 }

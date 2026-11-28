@@ -128,6 +128,10 @@ static NSString *DBNormalizeAddress(NSString *address) {
     return [[address stringByReplacingOccurrencesOfString:@"-" withString:@":"] uppercaseString];
 }
 
+static NSString *DBIOBluetoothAddress(NSString *address) {
+    return [DBNormalizeAddress(address) stringByReplacingOccurrencesOfString:@":" withString:@"-"];
+}
+
 static NSDictionary *DBUnsigned(NSUInteger size, uint32_t value) {
     return @{
         @"DataElementType": @1,
@@ -432,6 +436,19 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
     if ([self.interruptWritesInFlight containsObject:key]) return YES;
     [self scheduleFlushForAddress:key];
     return YES;
+}
+
+- (BOOL)isHostConnectedToAddress:(NSString *)address {
+    IOBluetoothDevice *device = [IOBluetoothDevice deviceWithAddressString:DBIOBluetoothAddress(address)];
+    return device.isConnected;
+}
+
+- (void)closeHostConnectionToAddress:(NSString *)address {
+    IOBluetoothDevice *device = [IOBluetoothDevice deviceWithAddressString:DBIOBluetoothAddress(address)];
+    if (!device) return;
+    IOReturn result = [device closeConnection];
+    NSLog(@"DroidBridgeHID: stale session close for %@ returned 0x%08x connected=%d",
+          address, result, device.isConnected);
 }
 
 - (BOOL)writeReportID:(uint8_t)reportID payload:(NSData *)payload toAddress:(NSString *)key {

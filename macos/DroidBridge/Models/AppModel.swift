@@ -163,6 +163,9 @@ final class AppModel {
     var isConfirmingPairing = false
     var networkError: String?
     var bluetoothPairingStatus: LinkState = .idle
+    /// Set when the phone still lists this Mac as a bonded HID device but this
+    /// process has no channels for it; input needs a fresh reconnect.
+    var staleBluetoothDeviceID: String?
     var pendingMirrorOpenDeviceID: String?
 
     var isDemoMode: Bool { runsDemo }
@@ -181,7 +184,8 @@ final class AppModel {
     @ObservationIgnored private lazy var inputRouter = BluetoothInputRouter(
         hid: bluetoothHID,
         focusedDeviceID: { [weak self] in self?.focusedDeviceID },
-        phoneWidth: { [weak self] deviceID in self?.streams[deviceID]?.width ?? 1080 }
+        phoneWidth: { [weak self] deviceID in self?.streams[deviceID]?.width ?? 1080 },
+        phoneAspect: { [weak self] deviceID in self?.displayAspect(for: deviceID) ?? 9.0 / 19.5 }
     )
 
     init() {
@@ -259,7 +263,13 @@ final class AppModel {
                 }
             }
         }
-        if !runsDemo { inputRouter.install() }
+        if !runsDemo {
+            inputRouter.install()
+            // Keep the HID server published so a reconnect from the phone lands
+            // on a listening service even before a mirror session starts.
+            bluetoothHID.start()
+            verifySavedBluetoothLinks()
+        }
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
@@ -277,6 +287,7 @@ final class AppModel {
     private func handleHIDConnection(deviceID: String, connected: Bool) {
         guard let index = devices.firstIndex(where: { $0.id == deviceID }) else { return }
         let name = devices[index].name
+        if connected, staleBluetoothDeviceID == deviceID { staleBluetoothDeviceID = nil }
         if connected {
             devices[index].bluetooth = .connected
             devices[index].bluetoothAddress = bluetoothHID.address(for: deviceID)
@@ -505,9 +516,65 @@ final class AppModel {
 
     // MARK: Session actions
 
+    /// The phone panel's shape, from the resolution it reported, so the mirror
+    /// window and pointer routing agree on where the screen is.
+    func displayAspect(for deviceID: String) -> CGFloat {
+        if let device = device(withID: deviceID), device.screenWidth > 0, device.screenHeight > 0 {
+            return CGFloat(device.screenWidth) / CGFloat(device.screenHeight)
+        }
+        return streams[deviceID]?.aspectRatio ?? 9.0 / 19.5
+    }
+
+    func displayHeight(for deviceID: String) -> CGFloat {
+        guard let device = device(withID: deviceID), device.screenHeight > 0 else { return 840 }
+        let dpi = device.densityDpi > 0 ? CGFloat(device.densityDpi) : 420
+        return min(980, max(560, CGFloat(device.screenHeight) / dpi * 155))
+    }
+
+    /// Android keeps the HID bond after a Mac app restart, so the phone can look
+    /// connected while this process has no L2CAP channels and every report is
+    /// dropped. Drop the stale link and tell the user to reconnect it.
+    private func verifyBluetoothLink(deviceID: String, address: String? = nil) {
+        guard !runsDemo, let address = address ?? bluetoothHID.address(for: deviceID) else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let self else { return }
+            self.evaluateBluetoothLink(deviceID: deviceID, address: address)
+        }
+    }
+
+    private func verifySavedBluetoothLinks() {
+        guard !runsDemo else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard let self else { return }
+            for (deviceID, address) in self.bluetoothHID.bindings {
+                self.evaluateBluetoothLink(deviceID: deviceID, address: address)
+            }
+        }
+    }
+
+    private func evaluateBluetoothLink(deviceID: String, address: String) {
+        if bluetoothHID.isConnected(deviceID: deviceID) {
+            if staleBluetoothDeviceID == deviceID { staleBluetoothDeviceID = nil }
+            return
+        }
+        guard bluetoothHID.isHostLinked(address: address) else { return }
+        // No channels but the link is up: reports would be dropped. Drop the
+        // link so the phone stops treating this Mac as an active HID device.
+        bluetoothHID.dropStaleLink(address: address)
+        staleBluetoothDeviceID = deviceID
+        let name = device(withID: deviceID)?.name ?? "the phone"
+        showToast(
+            "\(name) still lists \(macBluetoothName) as connected. Disconnect it in Android Bluetooth settings, then connect again.",
+            symbol: "keyboard.badge.exclamationmark"
+        )
+    }
+
     func startMirroring(deviceID: String) {
         guard let device = device(withID: deviceID) else { return }
         bluetoothHID.start()
+        verifyBluetoothLink(deviceID: deviceID)
         if focusedDeviceID != deviceID { inputRouter.release() }
         focusedDeviceID = deviceID
         lanServer?.setKeepAwake(deviceID: deviceID, enabled: device.settings.keepAwake)

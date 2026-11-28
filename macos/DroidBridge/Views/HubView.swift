@@ -406,11 +406,13 @@ struct DeviceDetailView: View {
 
                 Spacer(minLength: 0)
 
-                Text(device.bluetooth == .connected
-                     ? "Keyboard and mouse are live on this phone"
-                     : "Pair Bluetooth HID to control this phone")
+                Text(model.staleBluetoothDeviceID == device.id
+                     ? "Disconnect this Mac in Android Bluetooth settings, then connect again"
+                     : device.bluetooth == .connected
+                        ? "Keyboard and mouse are live on this phone"
+                        : "Pair Bluetooth HID to control this phone")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(model.staleBluetoothDeviceID == device.id ? AnyShapeStyle(AppTheme.amber) : AnyShapeStyle(.tertiary))
                     .lineLimit(1)
             }
         }

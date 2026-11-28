@@ -17,20 +17,10 @@ struct MirrorWindowView: View {
     private var showsShortcuts: Bool { device?.settings.showShortcuts ?? false }
 
     /// The phone's own panel shape, so the window is the right size before video arrives.
-    private var displayAspect: CGFloat {
-        guard let device, device.screenWidth > 0, device.screenHeight > 0 else {
-            return stream.aspectRatio
-        }
-        return CGFloat(device.screenWidth) / CGFloat(device.screenHeight)
-    }
+    private var displayAspect: CGFloat { model.displayAspect(for: deviceID) }
 
     /// Window height derived from the real panel: physical inches × a Mac-friendly scale.
-    private var displayHeight: CGFloat {
-        guard let device, device.screenHeight > 0 else { return 840 }
-        let dpi = device.densityDpi > 0 ? CGFloat(device.densityDpi) : 420
-        let inches = CGFloat(device.screenHeight) / dpi
-        return min(980, max(560, inches * 155))
-    }
+    private var displayHeight: CGFloat { model.displayHeight(for: deviceID) }
 
     var body: some View {
         ZStack {
