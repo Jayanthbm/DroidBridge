@@ -534,19 +534,10 @@ final class AppModel {
     /// Android keeps the HID bond after a Mac app restart, so the phone can look
     /// connected while this process has no L2CAP channels and every report is
     /// dropped. Drop the stale link and tell the user to reconnect it.
-    private func verifyBluetoothLink(deviceID: String, address: String? = nil) {
-        guard !runsDemo, let address = address ?? bluetoothHID.address(for: deviceID) else { return }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
-            guard let self else { return }
-            self.evaluateBluetoothLink(deviceID: deviceID, address: address)
-        }
-    }
-
     private func verifySavedBluetoothLinks() {
         guard !runsDemo else { return }
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.sleep(for: .seconds(3))
             guard let self else { return }
             for (deviceID, address) in self.bluetoothHID.bindings {
                 self.evaluateBluetoothLink(deviceID: deviceID, address: address)
@@ -554,27 +545,34 @@ final class AppModel {
         }
     }
 
+    /// Never acts on a single sample: a phone that is mid-reconnect has an ACL
+    /// link but no channels for a few seconds, and cutting it off there is worse
+    /// than leaving a stale link in place.
     private func evaluateBluetoothLink(deviceID: String, address: String) {
-        if bluetoothHID.isConnected(deviceID: deviceID) {
-            if staleBluetoothDeviceID == deviceID { staleBluetoothDeviceID = nil }
-            return
+        Task { @MainActor [weak self] in
+            for attempt in 0..<3 {
+                if attempt > 0 { try? await Task.sleep(for: .seconds(3)) }
+                guard let self else { return }
+                if self.bluetoothHID.isConnected(deviceID: deviceID) {
+                    if self.staleBluetoothDeviceID == deviceID { self.staleBluetoothDeviceID = nil }
+                    return
+                }
+                guard self.bluetoothHID.isHostLinked(address: address) else { return }
+            }
+            guard let self else { return }
+            self.bluetoothHID.dropStaleLink(address: address)
+            self.staleBluetoothDeviceID = deviceID
+            let name = self.device(withID: deviceID)?.name ?? "the phone"
+            self.showToast(
+                "\(name) still lists \(self.macBluetoothName) as connected. Disconnect it in Android Bluetooth settings, then connect again.",
+                symbol: "keyboard.badge.exclamationmark"
+            )
         }
-        guard bluetoothHID.isHostLinked(address: address) else { return }
-        // No channels but the link is up: reports would be dropped. Drop the
-        // link so the phone stops treating this Mac as an active HID device.
-        bluetoothHID.dropStaleLink(address: address)
-        staleBluetoothDeviceID = deviceID
-        let name = device(withID: deviceID)?.name ?? "the phone"
-        showToast(
-            "\(name) still lists \(macBluetoothName) as connected. Disconnect it in Android Bluetooth settings, then connect again.",
-            symbol: "keyboard.badge.exclamationmark"
-        )
     }
 
     func startMirroring(deviceID: String) {
         guard let device = device(withID: deviceID) else { return }
         bluetoothHID.start()
-        verifyBluetoothLink(deviceID: deviceID)
         if focusedDeviceID != deviceID { inputRouter.release() }
         focusedDeviceID = deviceID
         lanServer?.setKeepAwake(deviceID: deviceID, enabled: device.settings.keepAwake)
