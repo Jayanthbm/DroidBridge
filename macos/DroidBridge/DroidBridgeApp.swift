@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 @main
 struct DroidBridgeApp: App {
@@ -27,6 +28,11 @@ struct DroidBridgeApp: App {
                     }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
 
+                    Button("Send File…") {
+                        FilePicker.send(to: deviceID, model: model)
+                    }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+
                     Divider()
 
                     Button("Disconnect") {
@@ -49,5 +55,27 @@ struct DroidBridgeApp: App {
         .windowResizability(.contentMinSize)
         .restorationBehavior(.disabled)
         .defaultLaunchBehavior(.suppressed)
+
+        MenuBarExtra("DroidBridge", systemImage: "iphone.gen3.radiowaves.left.and.right") {
+            MenuBarPanel()
+                .environment(model)
+        }
+        .menuBarExtraStyle(.menu)
+    }
+}
+
+// MARK: - File picker
+
+@MainActor
+enum FilePicker {
+    static func send(to deviceID: String, model: AppModel) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Send"
+        panel.message = "Choose a file to send to the phone's Downloads folder."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        model.sendFile(deviceID: deviceID, url: url)
     }
 }

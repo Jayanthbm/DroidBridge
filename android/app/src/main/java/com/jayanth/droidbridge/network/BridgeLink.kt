@@ -1,5 +1,7 @@
 package com.jayanth.droidbridge.network
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -30,6 +32,9 @@ sealed interface LinkEvent {
     data class Connected(val mac: MacHello) : LinkEvent
     data class Disconnected(val reason: String, val willReconnect: Boolean) : LinkEvent
     data class Failed(val message: String) : LinkEvent
+    data class ClipboardReceived(val text: String) : LinkEvent
+    data object ClipboardSent : LinkEvent
+    data class FileReceived(val name: String) : LinkEvent
 }
 
 class BridgeLink(
@@ -44,6 +49,7 @@ class BridgeLink(
 
     private val appContext = context.applicationContext
     private val trust = TrustStore(appContext)
+    private val fileReceiver = FileReceiver(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val main = Handler(Looper.getMainLooper())
 
@@ -65,6 +71,7 @@ class BridgeLink(
     private var currentMac: MacHello? = null
     private var localFingerprint: String? = null
     private var generation = 0
+    private var lastClipboardFingerprint: String? = null
 
     init {
         active = this
@@ -125,6 +132,52 @@ class BridgeLink(
         scope.cancel()
         if (active === this) active = null
     }
+
+    fun currentClipboardText(): String? = runCatching {
+        val manager = appContext.getSystemService(ClipboardManager::class.java) ?: return null
+        val clip = manager.primaryClip ?: return null
+        if (clip.itemCount == 0) return null
+        clip.getItemAt(0).coerceToText(appContext)?.toString()?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    fun sendClipboard(text: String) {
+        if (!started || output == null || text.isBlank()) {
+            emit(LinkEvent.Failed("Not connected to your Mac."))
+            return
+        }
+        lastClipboardFingerprint = fingerprint(text)
+        android.util.Log.i("DroidBridge", "Clipboard sent (${text.length} chars)")
+        send(WireProtocol.clipboard(text, localFingerprint ?: "android"))
+        emit(LinkEvent.ClipboardSent)
+    }
+
+    /**
+     * Android 10+ blocks background clipboard reads, so the fallback is to push
+     * the clipboard when the app comes to the foreground.
+     */
+    fun syncClipboardOnForeground() {
+        if (!started || socket == null) return
+        val text = currentClipboardText() ?: return
+        val fingerprint = fingerprint(text)
+        if (fingerprint == lastClipboardFingerprint) return
+        lastClipboardFingerprint = fingerprint
+        send(WireProtocol.clipboard(text, localFingerprint ?: "android"))
+        emit(LinkEvent.ClipboardSent)
+    }
+
+    private fun applyClipboard(text: String) {
+        android.util.Log.i("DroidBridge", "Clipboard received (${text.length} chars)")
+        lastClipboardFingerprint = fingerprint(text)
+        main.post {
+            runCatching {
+                val manager = appContext.getSystemService(ClipboardManager::class.java)
+                manager?.setPrimaryClip(ClipData.newPlainText("DroidBridge", text))
+            }
+            onEvent(LinkEvent.ClipboardReceived(text))
+        }
+    }
+
+    private fun fingerprint(text: String): String = "${text.length}:${text.hashCode()}"
 
     @Synchronized
     fun sendMirrorStopped() {
@@ -263,10 +316,36 @@ class BridgeLink(
                                         com.jayanth.droidbridge.mirror.MirrorService.stop(appContext)
                                     }
                                 }
+
+                                "clipboard_request" -> currentClipboardText()?.let { sendClipboard(it) }
+
+                                "keep_awake" -> com.jayanth.droidbridge.mirror.MirrorService.setKeepAwake(
+                                    appContext,
+                                    control.value != "off",
+                                )
                             }
                         }
 
                         WireProtocol.TYPE_PING -> send(WireProtocol.ping(frame.payload))
+
+                        WireProtocol.TYPE_CLIPBOARD -> {
+                            val text = WireProtocol.parseClipboard(frame.payload)
+                            if (text.isNotEmpty()) applyClipboard(text)
+                        }
+
+                        WireProtocol.TYPE_FILE -> {
+                            val parsed = runCatching {
+                                WireProtocol.parseFileChunk(frame.payload)
+                            }.getOrNull()
+                            if (parsed != null) {
+                                val name = fileReceiver.append(parsed.first, parsed.second)
+                                if (name != null) {
+                                    android.util.Log.i("DroidBridge", "File saved to Downloads: $name")
+                                    emit(LinkEvent.FileReceived(name))
+                                }
+                            }
+                        }
+
                         else -> Unit
                     }
                 }

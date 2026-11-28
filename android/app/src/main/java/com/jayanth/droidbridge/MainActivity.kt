@@ -7,11 +7,13 @@ import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import com.jayanth.droidbridge.mirror.MirrorService
+import com.jayanth.droidbridge.network.BridgeLink
 import com.jayanth.droidbridge.ui.DroidBridgeApp
 import com.jayanth.droidbridge.ui.theme.DroidBridgeTheme
 
@@ -26,6 +28,7 @@ class MainActivity : ComponentActivity() {
         val data = result.data
         if (result.resultCode == RESULT_OK && data != null) {
             MirrorService.start(this, result.resultCode, data)
+            window.decorView.post { updateKeepScreenOn() }
         }
     }
 
@@ -55,6 +58,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Android blocks background clipboard reads, so bringing the app forward
+        // is the supported fallback for pushing phone text to the Mac.
+        BridgeLink.active?.syncClipboardOnForeground()
+        updateKeepScreenOn()
+    }
+
+    private fun updateKeepScreenOn() {
+        if (MirrorService.isRunning && MirrorService.keepAwake) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     private fun openBluetoothSettings() {
         runCatching {
             startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
@@ -64,6 +83,7 @@ class MainActivity : ComponentActivity() {
     private fun toggleMirroring() {
         if (MirrorService.isRunning) {
             MirrorService.stop(this)
+            window.decorView.post { updateKeepScreenOn() }
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

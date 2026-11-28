@@ -26,6 +26,7 @@ enum WireMessageType: UInt8 {
     case clipboard = 0x04
     case control = 0x05
     case ping = 0x06
+    case file = 0x07
 }
 
 struct WireHello: Codable, Sendable {
@@ -58,6 +59,26 @@ struct WireControl: Codable, Sendable {
     var kind = "control"
     var action: String
     var value: String?
+}
+
+struct WireClipboard: Codable, Sendable {
+    var kind = "clipboard"
+    var text: String
+    var origin: String
+    var timestamp: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case kind, text, origin
+        case timestamp = "ts"
+    }
+}
+
+struct WireFileMeta: Codable, Sendable {
+    var kind = "file"
+    var id: String
+    var name: String
+    var size: Int64
+    var offset: Int64
 }
 
 struct WireFrame: Sendable {
@@ -119,6 +140,25 @@ enum WireCodec {
     static func frame<T: Encodable>(type: WireMessageType, message: T) throws -> Data {
         let payload = try JSONEncoder().encode(message)
         return frame(type: type, payload: payload)
+    }
+
+    static func clipboardFrame(text: String, origin: String) throws -> Data {
+        let message = WireClipboard(
+            text: text,
+            origin: origin,
+            timestamp: Int64(Date().timeIntervalSince1970 * 1000)
+        )
+        return try frame(type: .clipboard, message: message)
+    }
+
+    static func fileFrame(meta: WireFileMeta, chunk: Data) throws -> Data {
+        let metadata = try JSONEncoder().encode(meta)
+        var payload = Data(capacity: 4 + metadata.count + chunk.count)
+        let length = UInt32(metadata.count).bigEndian
+        withUnsafeBytes(of: length) { payload.append(contentsOf: $0) }
+        payload.append(metadata)
+        payload.append(chunk)
+        return frame(type: .file, payload: payload)
     }
 
     static func decode<T: Decodable>(_ type: T.Type, from payload: Data) throws -> T {

@@ -22,6 +22,7 @@
 		CC2220A6B0CEFB517C7BB7F0 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74F6E1877E7BB7820E01DF15 /* RootView.swift */; };
 		DB721042A006EA8543FB4B82 /* MirrorStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50C577059A3445328FDBBD23 /* MirrorStream.swift */; };
 		E02EA9FE0B1F73A0E1D6F2F3 /* PeerTrustStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3774EB96B770197031D7574E /* PeerTrustStore.swift */; };
+		F3770FF11E8D261896633FD3 /* MenuBarPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E7DCFBBE16CA63BB938258 /* MenuBarPanel.swift */; };
 		F792D6D50D50832DD5DF8890 /* BluetoothInputRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 556A7A7E02C46A6D9C78CCB3 /* BluetoothInputRouter.swift */; };
 		FB5FF6934F252829F26AC8C4 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1096A49F87BA852FC5DF006 /* AppModel.swift */; };
 /* End PBXBuildFile section */
@@ -48,6 +49,7 @@
 		CE0EC3773E05116251CC0A7E /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		E0C2857ACAE120CECF091DED /* MacIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacIdentity.swift; sourceTree = "<group>"; };
 		E1096A49F87BA852FC5DF006 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		E2E7DCFBBE16CA63BB938258 /* MenuBarPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPanel.swift; sourceTree = "<group>"; };
 		FE9D7F91682E5B6BB0AEFB68 /* DroidBridge-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "DroidBridge-Bridging-Header.h"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -73,6 +75,7 @@
 			children = (
 				C185732F0552DF1FFD487E8A /* EmptyStateView.swift */,
 				BB00066DA330BAD04235F40B /* HubView.swift */,
+				E2E7DCFBBE16CA63BB938258 /* MenuBarPanel.swift */,
 				5DBD906FAFB852A11D1CB676 /* MirrorWindowView.swift */,
 				A0192DAF75048E77ED3B0FB0 /* PairingView.swift */,
 				74F6E1877E7BB7820E01DF15 /* RootView.swift */,
@@ -205,6 +208,7 @@
 				2999A01C3A6062B206E622B4 /* LanServer.swift in Sources */,
 				4B3856C03AB5324A559C5414 /* MacIdentity.swift in Sources */,
 				0E91E0849B8C7DFE7CCB68E6 /* MacKeyMap.swift in Sources */,
+				F3770FF11E8D261896633FD3 /* MenuBarPanel.swift in Sources */,
 				DB721042A006EA8543FB4B82 /* MirrorStream.swift in Sources */,
 				13E743757B4183E3BAE18219 /* MirrorWindowView.swift in Sources */,
 				CB6143D98B298EECCB61558C /* PairingView.swift in Sources */,

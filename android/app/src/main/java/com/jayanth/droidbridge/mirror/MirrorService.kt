@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import com.jayanth.droidbridge.MainActivity
 import com.jayanth.droidbridge.R
 import com.jayanth.droidbridge.network.BridgeLink
@@ -33,6 +34,14 @@ class MirrorService : Service() {
 
         @Volatile
         var onRunningChanged: ((Boolean) -> Unit)? = null
+
+        @Volatile
+        var keepAwake = true
+
+        fun setKeepAwake(context: Context, enabled: Boolean) {
+            keepAwake = enabled
+            instance?.applyKeepAwake(enabled)
+        }
 
         @Volatile
         private var instance: MirrorService? = null
@@ -65,6 +74,7 @@ class MirrorService : Service() {
     private var encoder: ScreenEncoder? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var stopping = false
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -151,6 +161,7 @@ class MirrorService : Service() {
             )
             encoder = screenEncoder
             setRunning(true)
+            acquireWakeLock()
             screenEncoder.start()
         } catch (error: Exception) {
             android.util.Log.w("DroidBridge", "Could not start mirroring", error)
@@ -171,8 +182,38 @@ class MirrorService : Service() {
         projectionCallback = null
         runCatching { projection?.stop() }
         projection = null
+        releaseWakeLock()
         setRunning(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    private fun applyKeepAwake(enabled: Boolean) {
+        if (enabled && encoder != null) acquireWakeLock() else releaseWakeLock()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acquireWakeLock() {
+        if (!keepAwake || encoder == null || wakeLock?.isHeld == true) return
+        runCatching {
+            val power = getSystemService(PowerManager::class.java)
+            val lock = power.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "DroidBridge:mirroring",
+            )
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            wakeLock = lock
+            android.util.Log.i("DroidBridge", "Screen wake lock held for mirroring")
+        }.onFailure {
+            android.util.Log.w("DroidBridge", "Could not keep the screen awake", it)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching { wakeLock?.release() }
+        wakeLock = null
     }
 
     private fun startForegroundNotification() {

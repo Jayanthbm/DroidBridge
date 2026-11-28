@@ -27,6 +27,13 @@ data class WireFrame(
     val payload: ByteArray,
 )
 
+data class FileChunkMeta(
+    val id: String,
+    val name: String,
+    val size: Long,
+    val offset: Long,
+)
+
 object WireProtocol {
     const val TYPE_HELLO = 0x01
     const val TYPE_VIDEO = 0x02
@@ -34,6 +41,7 @@ object WireProtocol {
     const val TYPE_CLIPBOARD = 0x04
     const val TYPE_CONTROL = 0x05
     const val TYPE_PING = 0x06
+    const val TYPE_FILE = 0x07
 
     private const val MAX_FRAME = 16 * 1024 * 1024
 
@@ -69,6 +77,39 @@ object WireProtocol {
     }
 
     fun ping(payload: ByteArray = ByteArray(0)): ByteArray = frame(TYPE_PING, payload)
+
+    fun clipboard(text: String, origin: String): ByteArray {
+        val json = JSONObject()
+            .put("kind", "clipboard")
+            .put("text", text)
+            .put("origin", origin)
+            .put("ts", System.currentTimeMillis())
+        return frame(TYPE_CLIPBOARD, json.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    fun parseClipboard(payload: ByteArray): String {
+        val json = JSONObject(payload.toString(Charsets.UTF_8))
+        return json.optString("text")
+    }
+
+    fun parseFileChunk(payload: ByteArray): Pair<FileChunkMeta, ByteArray> {
+        require(payload.size >= 4) { "Invalid file frame" }
+        val metaLength =
+            ((payload[0].toInt() and 0xff) shl 24) or
+                ((payload[1].toInt() and 0xff) shl 16) or
+                ((payload[2].toInt() and 0xff) shl 8) or
+                (payload[3].toInt() and 0xff)
+        require(metaLength > 0 && payload.size >= 4 + metaLength) { "Invalid file metadata" }
+        val json = JSONObject(payload.decodeToString(4, 4 + metaLength))
+        val meta = FileChunkMeta(
+            id = json.optString("id"),
+            name = json.optString("name", "file"),
+            size = json.optLong("size", 0L),
+            offset = json.optLong("offset", 0L),
+        )
+        require(meta.id.isNotBlank()) { "File frame without an id" }
+        return meta to payload.copyOfRange(4 + metaLength, payload.size)
+    }
 
     fun video(
         width: Int,

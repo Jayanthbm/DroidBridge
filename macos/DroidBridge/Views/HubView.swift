@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Hub
 
@@ -177,6 +178,7 @@ struct DeviceDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @State private var showSettings = ProcessInfo.processInfo.arguments.contains("--demo-settings")
+    @State private var isImportingFiles = false
 
     var body: some View {
         ZStack {
@@ -204,6 +206,7 @@ struct DeviceDetailView: View {
                                 onAudioChange: { model.setAudio(deviceID: device.id, enabled: $0) },
                                 onAutoSyncChange: { model.setAutoSync(deviceID: device.id, enabled: $0) },
                                 onAutoReconnectChange: { model.setAutoReconnect(deviceID: device.id, enabled: $0) },
+                                onKeepAwakeChange: { model.setKeepAwake(deviceID: device.id, enabled: $0) },
                                 onDone: {
                                     withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                                         showSettings = false
@@ -225,6 +228,15 @@ struct DeviceDetailView: View {
         .navigationTitle(model.device(withID: deviceID)?.name ?? "DroidBridge")
         .navigationSubtitle(model.device(withID: deviceID)?.modelName ?? "")
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.device(withID: deviceID)?.needsAttention)
+        .fileImporter(
+            isPresented: $isImportingFiles,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                model.sendFile(deviceID: deviceID, url: url)
+            }
+        }
     }
 
     private func header(_ device: PhoneDevice) -> some View {
@@ -282,6 +294,16 @@ struct DeviceDetailView: View {
             }
             .buttonStyle(.glass)
             .controlSize(.large)
+
+            Button {
+                isImportingFiles = true
+            } label: {
+                Label("Send File", systemImage: "arrow.up.doc")
+                    .font(.system(size: 12.5, weight: .medium))
+            }
+            .buttonStyle(.glass)
+            .controlSize(.large)
+            .help("Send a file to the phone's Downloads folder over Wi-Fi")
 
             if device.bluetooth != .connected {
                 Button {
@@ -349,6 +371,12 @@ struct DeviceDetailView: View {
                 title: "Multi-Device Ready",
                 detail: "Connect several phones at once. Bluetooth HID input follows the focused mirroring window.",
                 tint: AppTheme.green
+            )
+            FeatureCard(
+                symbol: "arrow.down.doc",
+                title: "File Transfer",
+                detail: "Drag a file onto the mirror window or use Send File. It lands in the phone's Downloads folder.",
+                tint: AppTheme.amber
             )
         }
     }
@@ -418,6 +446,7 @@ struct DeviceSettingsPanel: View {
     let onAudioChange: @MainActor @Sendable (Bool) -> Void
     let onAutoSyncChange: @MainActor @Sendable (Bool) -> Void
     let onAutoReconnectChange: @MainActor @Sendable (Bool) -> Void
+    let onKeepAwakeChange: @MainActor @Sendable (Bool) -> Void
     let onDone: @MainActor @Sendable () -> Void
 
     var body: some View {
@@ -493,6 +522,20 @@ struct DeviceSettingsPanel: View {
                         isOn: Binding(
                             get: { device.settings.autoReconnect },
                             set: onAutoReconnectChange
+                        )
+                    )
+                }
+
+                divider
+
+                settingRow(
+                    title: "Keep Phone Awake",
+                    subtitle: "Stop the phone screen from sleeping while mirroring"
+                ) {
+                    toggle(
+                        isOn: Binding(
+                            get: { device.settings.keepAwake },
+                            set: onKeepAwakeChange
                         )
                     )
                 }

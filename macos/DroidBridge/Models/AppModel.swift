@@ -1,5 +1,6 @@
 import SwiftUI
 import Observation
+import AppKit
 
 // MARK: - Domain Models
 
@@ -53,6 +54,7 @@ struct DeviceSettings: Hashable, Codable {
     var audioEnabled: Bool = true
     var autoSyncClipboard: Bool = true
     var autoReconnect: Bool = true
+    var keepAwake: Bool = true
 }
 
 struct PhoneDevice: Identifiable, Hashable {
@@ -65,6 +67,7 @@ struct PhoneDevice: Identifiable, Hashable {
     var bluetooth: LinkState
     var bluetoothAddress: String? = nil
     var settings: DeviceSettings = DeviceSettings()
+    var lastClipboardSync: Date? = nil
 
     var connectionSummary: String {
         switch (wiFi, bluetooth) {
@@ -135,12 +138,17 @@ final class AppModel {
     var isConfirmingPairing = false
     var networkError: String?
     var bluetoothPairingStatus: LinkState = .idle
+    var pendingMirrorOpenDeviceID: String?
 
     var isDemoMode: Bool { runsDemo }
     var macBluetoothName: String { bluetoothHID.localDeviceName }
 
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var lanServer: LanServer?
+    @ObservationIgnored private var clipboardTask: Task<Void, Never>?
+    @ObservationIgnored private var pasteboardChangeCount = NSPasteboard.general.changeCount
+    @ObservationIgnored private var lastAppliedRemoteClipboard: String?
+    @ObservationIgnored private var lastSentClipboard: String?
     @ObservationIgnored private var streams: [String: MirrorStream] = [:]
     @ObservationIgnored private let runsDemo: Bool
     @ObservationIgnored private let bluetoothHID = BluetoothHIDController()
@@ -182,6 +190,7 @@ final class AppModel {
 
         if !runsDemo {
             startNetwork()
+            startClipboardPoller()
         }
         configureBluetooth()
     }
@@ -342,7 +351,20 @@ final class AppModel {
             if let index = devices.firstIndex(where: { $0.id == deviceID }) {
                 devices[index].wiFi = .connected
             }
-            mirrorStream(for: deviceID).enqueue(payload)
+            let stream = mirrorStream(for: deviceID)
+            let wasEmpty = !stream.hasVideo
+            stream.enqueue(payload)
+            // A phone-initiated mirror session opens its window on the first frame.
+            if wasEmpty, stream.hasVideo, pendingMirrorOpenDeviceID == nil {
+                pendingMirrorOpenDeviceID = deviceID
+            }
+
+        case .clipboard(let deviceID, let text):
+            applyClipboard(text, from: deviceID)
+
+        case .fileSent(let deviceID, let name):
+            let phone = device(withID: deviceID)?.name ?? "your phone"
+            showToast("Saved \(name) to \(phone)'s Downloads", symbol: "arrow.down.doc.fill")
 
         case .mirrorStopped(let deviceID):
             streams[deviceID]?.markStopped()
@@ -454,6 +476,7 @@ final class AppModel {
         bluetoothHID.start()
         if focusedDeviceID != deviceID { inputRouter.release() }
         focusedDeviceID = deviceID
+        lanServer?.setKeepAwake(deviceID: deviceID, enabled: device.settings.keepAwake)
         showToast("Mirroring session opened for \(device.name)", symbol: "play.rectangle.fill")
     }
 
@@ -512,9 +535,89 @@ final class AppModel {
         update(deviceID) { $0.settings.autoReconnect = enabled }
     }
 
+    func setKeepAwake(deviceID: String, enabled: Bool) {
+        update(deviceID) { $0.settings.keepAwake = enabled }
+        lanServer?.setKeepAwake(deviceID: deviceID, enabled: enabled)
+        showToast(
+            enabled ? "Phone screen stays awake while mirroring" : "Phone may sleep while mirroring",
+            symbol: enabled ? "sun.max.fill" : "moon.zzz.fill"
+        )
+    }
+
     func syncClipboard(deviceID: String) {
         guard let device = device(withID: deviceID) else { return }
-        showToast("Clipboard synced with \(device.name)", symbol: "doc.on.clipboard.fill")
+        guard device.wiFi == .connected else {
+            showToast("\(device.name) is offline", symbol: "wifi.exclamationmark")
+            return
+        }
+        if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+            lastSentClipboard = text
+            lanServer?.sendClipboard(text: text, deviceID: deviceID)
+            update(deviceID) { $0.lastClipboardSync = Date() }
+            showToast("Clipboard sent to \(device.name)", symbol: "doc.on.clipboard.fill")
+        } else {
+            lanServer?.requestClipboard(deviceID: deviceID)
+            showToast("Requested clipboard from \(device.name)", symbol: "doc.on.clipboard")
+        }
+    }
+
+    func sendFile(deviceID: String, url: URL) {
+        guard let device = device(withID: deviceID) else { return }
+        guard device.wiFi == .connected else {
+            showToast("\(device.name) is offline", symbol: "wifi.exclamationmark")
+            return
+        }
+        let name = url.lastPathComponent
+        showToast("Sending \(name) to \(device.name)…", symbol: "arrow.up.doc.fill")
+        Task { [weak self] in
+            let data = await Task.detached(priority: .userInitiated) {
+                try? Data(contentsOf: url)
+            }.value
+            guard let self else { return }
+            guard let data else {
+                self.showToast("Could not read \(name)", symbol: "exclamationmark.triangle.fill")
+                return
+            }
+            self.lanServer?.sendFile(deviceID: deviceID, name: name, data: data)
+        }
+    }
+
+    private func startClipboardPoller() {
+        clipboardTask?.cancel()
+        clipboardTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1.2))
+                guard let self, !Task.isCancelled else { return }
+                self.pollLocalClipboard()
+            }
+        }
+    }
+
+    private func pollLocalClipboard() {
+        let pasteboard = NSPasteboard.general
+        guard pasteboard.changeCount != pasteboardChangeCount else { return }
+        pasteboardChangeCount = pasteboard.changeCount
+        guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return }
+        guard text != lastAppliedRemoteClipboard, text != lastSentClipboard else { return }
+        let targets = devices.filter { $0.wiFi == .connected && $0.settings.autoSyncClipboard }
+        guard !targets.isEmpty else { return }
+        lastSentClipboard = text
+        for device in targets {
+            lanServer?.sendClipboard(text: text, deviceID: device.id)
+            update(device.id) { $0.lastClipboardSync = Date() }
+        }
+    }
+
+    private func applyClipboard(_ text: String, from deviceID: String) {
+        guard !text.isEmpty, text != lastSentClipboard else { return }
+        let name = device(withID: deviceID)?.name ?? "your phone"
+        lastAppliedRemoteClipboard = text
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        pasteboardChangeCount = pasteboard.changeCount
+        update(deviceID) { $0.lastClipboardSync = Date() }
+        showToast("Clipboard received from \(name)", symbol: "doc.on.clipboard.fill")
     }
 
     func simulateWiFiDrop(deviceID: String) {

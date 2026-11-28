@@ -122,7 +122,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncClipboardNow() {
-        if (!state.session.connected || !state.session.clipboardSync) return
+        if (!state.session.connected) {
+            state = state.copy(message = "Reconnect to your Mac first.")
+            return
+        }
+        if (!state.session.clipboardSync) {
+            state = state.copy(message = "Turn on Clipboard Sync first.")
+            return
+        }
+        val text = link.currentClipboardText()
+        if (text.isNullOrBlank()) {
+            state = state.copy(message = "Copy some text on your phone first.")
+            return
+        }
+        link.sendClipboard(text)
         state = state.copy(
             session = state.session.copy(lastClipboardSync = "Just now"),
             message = "Clipboard sent to your Mac.",
@@ -270,6 +283,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 isConnecting = false,
                 pairingStatus = event.message,
                 message = event.message,
+            )
+
+            is LinkEvent.ClipboardReceived -> state = state.copy(
+                session = state.session.copy(lastClipboardSync = "Just now"),
+                message = "Clipboard updated from your Mac.",
+            )
+
+            LinkEvent.ClipboardSent -> state = state.copy(
+                session = state.session.copy(lastClipboardSync = "Just now"),
+            )
+
+            is LinkEvent.FileReceived -> state = state.copy(
+                message = "Saved ${event.name} to Downloads.",
             )
         }
     }

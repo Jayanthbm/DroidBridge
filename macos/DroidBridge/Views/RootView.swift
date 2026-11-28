@@ -33,6 +33,11 @@ struct RootView: View {
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.82), value: model.toast)
         .animation(.easeInOut(duration: 0.25), value: model.devices.isEmpty)
+        .onChange(of: model.pendingMirrorOpenDeviceID) { _, deviceID in
+            guard let deviceID else { return }
+            model.pendingMirrorOpenDeviceID = nil
+            openWindow(id: "mirror", value: deviceID)
+        }
         .task {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--demo-mirror"),

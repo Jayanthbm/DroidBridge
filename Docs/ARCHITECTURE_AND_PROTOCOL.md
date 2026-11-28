@@ -17,9 +17,10 @@ Length-prefixed binary frames: `[4-byte length][1-byte type][payload]`
 - `0x01` **HELLO / PAIR:** Device ID, name, public key fingerprint, 6-digit SAC confirmation.
 - `0x02` **VIDEO_FRAME:** H.264 Annex-B / AVCC access unit + orientation (`portrait` / `landscape`) + keyframe flag.
 - `0x03` **AUDIO_FRAME:** Optional playback audio frames (when Audio is **On** in macOS settings).
-- `0x04` **CLIPBOARD_SYNC:** UTF-8 text payload + timestamp/origin ID (loop prevention).
-- `0x05` **CONTROL:** Start/Stop mirroring, keyframe request, stream quality, disconnect.
+- `0x04` **CLIPBOARD_SYNC:** JSON `{kind, text, origin, ts}` — UTF-8 text plus origin device ID and timestamp for loop prevention. Both sides remember the last sent/applied text and drop echoes.
+- `0x05` **CONTROL:** `pair_confirm` / `pair_cancel` / `pair_ok`, start/stop mirroring, `keyframe`, `clipboard_request`, `keep_awake` (`on` / `off`), disconnect.
 - `0x06` **PING / PONG:** Keepalive heartbeat & reconnect detection.
+- `0x07` **FILE:** `[4-byte metadata length][metadata JSON][bytes]` with `{id, name, size, offset}`. macOS sends 64 KiB chunks; Android reassembles into `Downloads/` through MediaStore with `IS_PENDING` until complete.
 
 ---
 
@@ -43,6 +44,7 @@ Length-prefixed binary frames: `[4-byte length][1-byte type][payload]`
 - `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION` — Screen mirroring FGS
 - `POST_NOTIFICATIONS` — Persistent mirroring Stop notification
 - `RECORD_AUDIO` — Optional playback audio capture (when enabled)
+- `WAKE_LOCK` — Screen-bright wake lock so the phone does not sleep while mirroring (`Keep Phone Awake`)
 
 ---
 
@@ -50,4 +52,5 @@ Length-prefixed binary frames: `[4-byte length][1-byte type][payload]`
 1. **Single-Use `MediaProjection` Token (Android 14+):** Stopping mirroring invalidates the token; starting again requires tapping **Start Screen Mirroring** to re-consent.
 2. **Background Clipboard (Android 10+):** Android blocks background clipboard reads; DroidBridge provides the **Sync Clipboard Now** button / foreground-tap fallback.
 3. **`FLAG_SECURE` Screens:** Banking/DRM apps render black in the mirror stream by Android OS design.
+4. **Keep Awake:** Android only lets a foreground app hold `SCREEN_BRIGHT_WAKE_LOCK` on some OEM builds; DroidBridge additionally keeps the activity's `FLAG_KEEP_SCREEN_ON` set while mirroring.
 4. **Call Audio:** Android platform policy blocks capturing voice-call audio (`USAGE_VOICE_COMMUNICATION`); only media/game playback audio is streamed.

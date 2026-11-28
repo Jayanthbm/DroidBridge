@@ -33,6 +33,8 @@ enum LanServerEvent: Sendable {
     case disconnected(deviceID: String, reason: String)
     case video(deviceID: String, payload: Data)
     case mirrorStopped(deviceID: String)
+    case clipboard(deviceID: String, text: String)
+    case fileSent(deviceID: String, name: String)
     case failed(String)
 }
 
@@ -169,6 +171,44 @@ final class LanServer {
         sendControl("stop_mirror", to: session)
     }
 
+    // MARK: Clipboard & files
+
+    func sendClipboard(text: String, deviceID: String) {
+        guard let session = sessions.values.first(where: { $0.deviceID == deviceID }), session.connected else { return }
+        guard let data = try? WireCodec.clipboardFrame(text: text, origin: identity.deviceID) else { return }
+        send(data, to: session)
+    }
+
+    func requestClipboard(deviceID: String) {
+        guard let session = sessions.values.first(where: { $0.deviceID == deviceID }) else { return }
+        sendControl("clipboard_request", to: session)
+    }
+
+    func setKeepAwake(deviceID: String, enabled: Bool) {
+        guard let session = sessions.values.first(where: { $0.deviceID == deviceID }) else { return }
+        sendControl("keep_awake", value: enabled ? "on" : "off", to: session)
+    }
+
+    func sendFile(deviceID: String, name: String, data: Data) {
+        guard let session = sessions.values.first(where: { $0.deviceID == deviceID }), session.connected else { return }
+        let identifier = UUID().uuidString
+        let total = Int64(data.count)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var offset = 0
+            repeat {
+                let end = min(offset + 64 * 1024, data.count)
+                let chunk = data.subdata(in: offset..<end)
+                let meta = WireFileMeta(id: identifier, name: name, size: total, offset: Int64(offset))
+                guard let frame = try? WireCodec.fileFrame(meta: meta, chunk: chunk) else { return }
+                self.send(frame, to: session)
+                offset = end
+                await Task.yield()
+            } while offset < data.count
+            self.eventHandler?(.fileSent(deviceID: deviceID, name: name))
+        }
+    }
+
     private func handleListenerState(_ state: NWListener.State) {
         switch state {
         case .ready:
@@ -295,7 +335,12 @@ final class LanServer {
             case .video:
                 guard session.connected, let deviceID = session.deviceID else { return }
                 eventHandler?(.video(deviceID: deviceID, payload: frame.payload))
-            case .audio, .clipboard:
+            case .clipboard:
+                guard session.connected, let deviceID = session.deviceID else { return }
+                let message = try WireCodec.decode(WireClipboard.self, from: frame.payload)
+                eventHandler?(.clipboard(deviceID: deviceID, text: message.text))
+            case .audio, .file:
+                // Files travel Mac → phone only; inbound audio is not implemented yet.
                 break
             }
         } catch {
@@ -408,7 +453,11 @@ final class LanServer {
     }
 
     private func sendControl(_ action: String, deviceID: String? = nil, to session: PeerSession) {
-        let control = WireControl(kind: "control", action: action, value: deviceID)
+        sendControl(action, value: deviceID, to: session)
+    }
+
+    private func sendControl(_ action: String, value: String?, to session: PeerSession) {
+        let control = WireControl(kind: "control", action: action, value: value)
         if let data = try? WireCodec.frame(type: .control, message: control) {
             send(data, to: session)
         }

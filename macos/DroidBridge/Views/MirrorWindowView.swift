@@ -30,6 +30,11 @@ struct MirrorWindowView: View {
                             : "Waiting for phone stream"
                     )
                 }
+                .dropDestination(for: URL.self) { urls, _ in
+                    guard let url = urls.first else { return false }
+                    model.sendFile(deviceID: deviceID, url: url)
+                    return true
+                }
             } else {
                 ContentUnavailableView(
                     "Mirroring Ended",
@@ -130,7 +135,7 @@ struct MirrorWindowView: View {
                 .padding(.top, 14)
 
             Text(isInputActive
-                 ? "Keyboard and pointer input is routed to this phone."
+                 ? "Keyboard and pointer input is routed to this phone. Drop a file to send it to Downloads."
                  : (isFocused ? "Pair Bluetooth HID from the DroidBridge hub to send input." : "Click the window to route Bluetooth input here."))
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
