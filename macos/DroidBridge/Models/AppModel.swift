@@ -149,6 +149,7 @@ final class AppModel {
     @ObservationIgnored private var pasteboardChangeCount = NSPasteboard.general.changeCount
     @ObservationIgnored private var lastAppliedRemoteClipboard: String?
     @ObservationIgnored private var lastSentClipboard: String?
+    @ObservationIgnored private var autoOpenedMirror: Set<String> = []
     @ObservationIgnored private var streams: [String: MirrorStream] = [:]
     @ObservationIgnored private let runsDemo: Bool
     @ObservationIgnored private let bluetoothHID = BluetoothHIDController()
@@ -352,10 +353,12 @@ final class AppModel {
                 devices[index].wiFi = .connected
             }
             let stream = mirrorStream(for: deviceID)
-            let wasEmpty = !stream.hasVideo
             stream.enqueue(payload)
-            // A phone-initiated mirror session opens its window on the first frame.
-            if wasEmpty, stream.hasVideo, pendingMirrorOpenDeviceID == nil {
+            // A phone-initiated mirror session opens its window once per session.
+            if stream.hasVideo,
+               !autoOpenedMirror.contains(deviceID),
+               pendingMirrorOpenDeviceID == nil {
+                autoOpenedMirror.insert(deviceID)
                 pendingMirrorOpenDeviceID = deviceID
             }
 
@@ -367,6 +370,7 @@ final class AppModel {
             showToast("Saved \(name) to \(phone)'s Downloads", symbol: "arrow.down.doc.fill")
 
         case .mirrorStopped(let deviceID):
+            autoOpenedMirror.remove(deviceID)
             streams[deviceID]?.markStopped()
             inputRouter.release(deviceID: deviceID)
             if focusedDeviceID == deviceID {
@@ -379,7 +383,8 @@ final class AppModel {
         case .disconnected(let deviceID, let reason):
             guard let index = devices.firstIndex(where: { $0.id == deviceID }) else { return }
             devices[index].wiFi = .reconnecting
-            streams[deviceID]?.markStopped()
+            // Keep the mirror window: the session reconnects and the phone keeps
+            // streaming. Only an explicit stop closes it.
             inputRouter.release(deviceID: deviceID)
             if focusedDeviceID == deviceID {
                 focusedDeviceID = nil

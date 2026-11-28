@@ -45,6 +45,10 @@ class BridgeLink(
         @Volatile
         var active: BridgeLink? = null
             private set
+
+        /** Set by MainActivity so the clipboard fallback only runs when visible. */
+        @Volatile
+        var appInForeground = false
     }
 
     private val appContext = context.applicationContext
@@ -147,7 +151,10 @@ class BridgeLink(
         }
         lastClipboardFingerprint = fingerprint(text)
         android.util.Log.i("DroidBridge", "Clipboard sent (${text.length} chars)")
-        send(WireProtocol.clipboard(text, localFingerprint ?: "android"))
+        val frame = WireProtocol.clipboard(text, localFingerprint ?: "android")
+        // UI callbacks run on the main thread; a blocking socket write there
+        // throws NetworkOnMainThreadException and would tear down the session.
+        scope.launch { send(frame) }
         emit(LinkEvent.ClipboardSent)
     }
 
@@ -161,7 +168,8 @@ class BridgeLink(
         val fingerprint = fingerprint(text)
         if (fingerprint == lastClipboardFingerprint) return
         lastClipboardFingerprint = fingerprint
-        send(WireProtocol.clipboard(text, localFingerprint ?: "android"))
+        val frame = WireProtocol.clipboard(text, localFingerprint ?: "android")
+        scope.launch { send(frame) }
         emit(LinkEvent.ClipboardSent)
     }
 
@@ -179,13 +187,12 @@ class BridgeLink(
 
     private fun fingerprint(text: String): String = "${text.length}:${text.hashCode()}"
 
-    @Synchronized
     fun sendMirrorStopped() {
         if (!started) return
-        val stream = output ?: return
-        // A stop notice is best-effort; a failed write must not tear down the
-        // TLS session while the phone is still paired.
-        runCatching { WireProtocol.write(stream, WireProtocol.control("mirror_stopped")) }
+        val frame = WireProtocol.control("mirror_stopped")
+        // Called from the service on the main thread, so write off it. A stop
+        // notice is best-effort and must not tear down a healthy session.
+        scope.launch { runCatching { send(frame) } }
     }
 
     fun sendVideo(
@@ -273,6 +280,10 @@ class BridgeLink(
                     if (autoPair) pair()
                 }
 
+                // A cold start resumes before the socket exists, so also push the
+                // phone clipboard once the session is ready and we are visible.
+                if (appInForeground) syncClipboardOnForeground()
+
                 startHeartbeat()
                 while (scope.isActive && socket != null && myGeneration == generation) {
                     val frame = WireProtocol.read(input!!)
@@ -312,6 +323,7 @@ class BridgeLink(
 
                                 "keyframe" -> com.jayanth.droidbridge.mirror.MirrorService.requestKeyFrame()
                                 "stop_mirror" -> {
+                                    android.util.Log.i("DroidBridge", "Mac requested stop_mirror")
                                     if (com.jayanth.droidbridge.mirror.MirrorService.isRunning) {
                                         com.jayanth.droidbridge.mirror.MirrorService.stop(appContext)
                                     }
@@ -395,6 +407,7 @@ class BridgeLink(
     private fun openSocket(context: SSLContext, mac: MacDiscovery.DiscoveredMac): SSLSocket {
         val raw = Socket()
         raw.tcpNoDelay = true
+        raw.keepAlive = true
         raw.connect(InetSocketAddress(mac.host, mac.port), 6_000)
         val ssl = context.socketFactory.createSocket(raw, mac.host, mac.port, true) as SSLSocket
         ssl.useClientMode = true
@@ -404,7 +417,11 @@ class BridgeLink(
         ssl.sslParameters = parameters
         ssl.soTimeout = 10_000
         ssl.startHandshake()
-        ssl.soTimeout = 25_000
+        // Block on reads after the handshake: a backgrounded app can be frozen by
+        // OEM power management, and a read timeout then looks like a dead link and
+        // tears down a healthy mirror session. Liveness comes from heartbeats and
+        // TCP keepalive instead.
+        ssl.soTimeout = 0
         return ssl
     }
 
@@ -413,7 +430,8 @@ class BridgeLink(
         val stream = output ?: return
         try {
             WireProtocol.write(stream, data)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            android.util.Log.w("DroidBridge", "Send failed: ${error.javaClass.simpleName}: ${error.message}")
             closeSocket()
         }
     }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ScreenShare
@@ -101,27 +102,31 @@ fun HomeScreen(
                 .padding(horizontal = 22.dp),
         ) {
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = when {
-                    state.isConnecting -> "Reconnecting to your Mac."
-                    !session.connected -> "Your Mac is offline."
-                    session.mirroring -> "Your screen is live."
-                    else -> "Your Mac is ready."
-                },
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = when {
-                    state.isConnecting -> "Looking for ${session.name} on your local network."
-                    !session.connected -> "Reconnect when both devices are back on the same local network."
-                    session.mirroring -> "Your display is streaming over the pinned TLS session."
-                    else -> "Mirror your screen, send a clipboard, or keep your phone within reach."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            SelectionContainer {
+                Column {
+                    Text(
+                        text = when {
+                            state.isConnecting -> "Reconnecting to your Mac."
+                            !session.connected -> "Your Mac is offline."
+                            session.mirroring -> "Your screen is live."
+                            else -> "Your Mac is ready."
+                        },
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = when {
+                            state.isConnecting -> "Looking for ${session.name} on your local network."
+                            !session.connected -> "Reconnect when both devices are back on the same local network."
+                            session.mirroring -> "Your display is streaming over the pinned TLS session."
+                            else -> "Mirror your screen, send a clipboard, or keep your phone within reach."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MiniChip(Icons.Rounded.Lock, "TLS 1.3")
@@ -190,12 +195,14 @@ fun HomeScreen(
             BluetoothKeyboardCard(onOpenBluetoothSettings = onOpenBluetoothSettings)
 
             Spacer(Modifier.height(12.dp))
-            Text(
-                text = "Everything stays on your local network. No account, no cloud relay.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                modifier = Modifier.padding(bottom = 14.dp),
-            )
+            SelectionContainer {
+                Text(
+                    text = "Everything stays on your local network. No account, no cloud relay.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.padding(bottom = 14.dp),
+                )
+            }
         }
     }
 }

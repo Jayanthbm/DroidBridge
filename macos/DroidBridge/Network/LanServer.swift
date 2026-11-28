@@ -2,6 +2,7 @@ import Foundation
 import Network
 import Security
 import Darwin
+import os
 
 struct PairingRequest: Identifiable, Sendable {
     let id: UUID
@@ -57,6 +58,8 @@ private final class FingerprintBox: @unchecked Sendable {
 
 @MainActor
 final class LanServer {
+    private static let logger = Logger(subsystem: "com.jayanth.droidbridge", category: "session")
+
     let identity: MacIdentity
     var eventHandler: ((LanServerEvent) -> Void)?
     private(set) var port: UInt16?
@@ -337,7 +340,10 @@ final class LanServer {
                 eventHandler?(.video(deviceID: deviceID, payload: frame.payload))
             case .clipboard:
                 guard session.connected, let deviceID = session.deviceID else { return }
-                let message = try WireCodec.decode(WireClipboard.self, from: frame.payload)
+                guard let message = try? WireCodec.decode(WireClipboard.self, from: frame.payload) else {
+                    Self.logger.error("Ignoring malformed clipboard frame")
+                    return
+                }
                 eventHandler?(.clipboard(deviceID: deviceID, text: message.text))
             case .audio, .file:
                 // Files travel Mac → phone only; inbound audio is not implemented yet.
@@ -469,6 +475,7 @@ final class LanServer {
 
     private func drop(sessionID: UUID, reason: String) {
         guard let session = sessions.removeValue(forKey: sessionID) else { return }
+        logDrop(reason)
         session.connection.cancel()
         if let deviceID = session.deviceID, session.connected {
             eventHandler?(.disconnected(deviceID: deviceID, reason: reason))
@@ -480,6 +487,10 @@ final class LanServer {
 
     private func drop(_ session: PeerSession, reason: String) {
         drop(sessionID: session.id, reason: reason)
+    }
+
+    private func logDrop(_ reason: String) {
+        Self.logger.error("Dropping session: \(reason, privacy: .public)")
     }
 
     private func macModelName() -> String {

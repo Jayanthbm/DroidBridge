@@ -62,8 +62,14 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Android blocks background clipboard reads, so bringing the app forward
         // is the supported fallback for pushing phone text to the Mac.
+        BridgeLink.appInForeground = true
         BridgeLink.active?.syncClipboardOnForeground()
         updateKeepScreenOn()
+    }
+
+    override fun onPause() {
+        BridgeLink.appInForeground = false
+        super.onPause()
     }
 
     private fun updateKeepScreenOn() {

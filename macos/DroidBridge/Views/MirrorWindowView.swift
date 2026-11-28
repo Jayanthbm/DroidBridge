@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct MirrorWindowView: View {
     let deviceID: String
@@ -7,6 +8,7 @@ struct MirrorWindowView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.controlActiveState) private var controlActiveState
+    @State private var isDropTargeted = false
 
     private var device: PhoneDevice? { model.device(withID: deviceID) }
     private var stream: MirrorStream { model.mirrorStream(for: deviceID) }
@@ -30,10 +32,38 @@ struct MirrorWindowView: View {
                             : "Waiting for phone stream"
                     )
                 }
-                .dropDestination(for: URL.self) { urls, _ in
-                    guard let url = urls.first else { return false }
-                    model.sendFile(deviceID: deviceID, url: url)
-                    return true
+                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                    var accepted = false
+                    for provider in providers {
+                        guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { continue }
+                        accepted = true
+                        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                            let url: URL?
+                            if let data = item as? Data {
+                                url = URL(dataRepresentation: data, relativeTo: nil)
+                            } else if let itemURL = item as? URL {
+                                url = itemURL
+                            } else {
+                                url = nil
+                            }
+                            guard let url else { return }
+                            Task { @MainActor in
+                                model.sendFile(deviceID: deviceID, url: url)
+                            }
+                        }
+                    }
+                    return accepted
+                }
+                .overlay {
+                    if isDropTargeted {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(
+                                AppTheme.accent,
+                                style: StrokeStyle(lineWidth: 2, dash: [7, 5])
+                            )
+                            .padding(8)
+                            .allowsHitTesting(false)
+                    }
                 }
             } else {
                 ContentUnavailableView(
@@ -63,7 +93,11 @@ struct MirrorWindowView: View {
         }
         .background(WindowAspectView(aspect: stream.aspectRatio))
         .onDisappear {
-            model.stopMirroring(deviceID: deviceID)
+            // Closing the window means "stop mirroring". A window closed because
+            // the phone stopped (or the session dropped) must not send a stop.
+            if !stream.isStopped {
+                model.stopMirroring(deviceID: deviceID)
+            }
         }
     }
 

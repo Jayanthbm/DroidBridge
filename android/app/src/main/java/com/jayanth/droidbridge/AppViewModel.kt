@@ -40,7 +40,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     detail = "${saved.model} · ${saved.osVersion}",
                     connected = false,
                     mirroring = MirrorService.isRunning,
-                    clipboardSync = false,
+                    clipboardSync = true,
                     lastClipboardSync = "Not synced",
                 ),
             )
@@ -146,7 +146,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (MirrorService.isRunning) MirrorService.stop(getApplication())
         link.disconnect()
         state = state.copy(
-            session = state.session.copy(connected = false, mirroring = false, clipboardSync = false),
+            session = state.session.copy(connected = false, mirroring = false),
             isConnecting = false,
             isSearching = false,
             message = "Disconnected from ${state.session.name}.",
@@ -182,7 +182,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             session = MacSession(
                 detail = "Waiting for a secure connection",
                 connected = false,
-                clipboardSync = false,
+                clipboardSync = true,
                 lastClipboardSync = "Not synced",
             ),
         )
@@ -267,7 +267,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
 
             is LinkEvent.Disconnected -> {
-                if (!event.willReconnect && MirrorService.isRunning) MirrorService.stop(getApplication())
+                // A transport drop must never end an active mirror session: the
+                // pinned session reconnects and MirrorService keeps streaming.
+                // Mirroring is stopped only by an explicit user stop.
                 state = state.copy(
                     isPairing = false,
                     isConnecting = event.willReconnect,

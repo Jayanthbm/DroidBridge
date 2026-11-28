@@ -36,7 +36,7 @@ data class AppState(
     val session: MacSession = MacSession(
         detail = "Waiting for a secure connection",
         connected = false,
-        clipboardSync = false,
+        clipboardSync = true,
         lastClipboardSync = "Not synced",
     ),
     val hasPaired: Boolean = false,

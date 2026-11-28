@@ -127,7 +127,7 @@ class MirrorService : Service() {
                 override fun onStop() {
                     mainHandler.post {
                         if (!stopping) {
-                            stopMirroring()
+                            stopMirroring("system media projection stopped")
                             stopSelf()
                         }
                     }
@@ -153,7 +153,7 @@ class MirrorService : Service() {
                     android.util.Log.w("DroidBridge", "Screen encoder: $message")
                     mainHandler.post {
                         if (!stopping) {
-                            stopMirroring()
+                            stopMirroring("encoder error: $message")
                             stopSelf()
                         }
                     }
@@ -170,9 +170,10 @@ class MirrorService : Service() {
         }
     }
 
-    private fun stopMirroring() {
+    private fun stopMirroring(reason: String = "unspecified") {
         if (stopping) return
         stopping = true
+        android.util.Log.i("DroidBridge", "Mirroring stopped: $reason")
         BridgeLink.active?.sendMirrorStopped()
         encoder?.stop()
         encoder = null
