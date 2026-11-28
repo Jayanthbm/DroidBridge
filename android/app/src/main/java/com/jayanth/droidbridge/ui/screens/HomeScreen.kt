@@ -111,7 +111,7 @@ fun HomeScreen(
                             state.isConnecting -> "Reconnecting to your Mac."
                             !session.connected -> "Your Mac is offline."
                             session.mirroring -> "Your screen is live."
-                            else -> "Your Mac is in reach."
+                            else -> "Mirror, sync\nand control."
                         },
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -120,9 +120,9 @@ fun HomeScreen(
                     Text(
                         text = when {
                             state.isConnecting -> "Looking for ${session.name} on your local network."
-                            !session.connected -> "Reconnect once both devices are on the same Wi-Fi."
-                            session.mirroring -> "Streaming to your Mac over an encrypted local link."
-                            else -> "Mirror your screen or sync your clipboard."
+                            !session.connected -> "Both devices need to be on the same Wi-Fi."
+                            session.mirroring -> "Encrypted and local, straight to your Mac."
+                            else -> "Your Mac is in reach. Choose where to start."
                         },
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
