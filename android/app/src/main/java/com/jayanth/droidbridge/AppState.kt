@@ -20,6 +20,30 @@ data class PermissionItem(
     val granted: Boolean = false,
 )
 
+/**
+ * Turns a hardware identifier such as `MacBookAir10,1` into readable text,
+ * so the connected card can show the whole line on a phone width.
+ */
+fun prettyModelName(model: String): String {
+    val known = listOf(
+        "MacBookPro" to "MacBook Pro",
+        "MacBookAir" to "MacBook Air",
+        "MacBook" to "MacBook",
+        "Macmini" to "Mac mini",
+        "MacStudio" to "Mac Studio",
+        "iMacPro" to "iMac Pro",
+        "iMac" to "iMac",
+        "MacPro" to "Mac Pro",
+    )
+    for ((prefix, label) in known) {
+        if (model.startsWith(prefix)) {
+            val suffix = model.removePrefix(prefix)
+            return if (suffix.isBlank()) label else "$label $suffix"
+        }
+    }
+    return model
+}
+
 data class MacSession(
     val name: String = "Jayanth's Mac",
     val detail: String = "MacBook Air · macOS 26",
