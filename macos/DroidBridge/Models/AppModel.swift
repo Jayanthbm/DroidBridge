@@ -57,6 +57,8 @@ struct DeviceSettings: Hashable, Codable {
     var keepAwake: Bool = true
     /// Draw the phone bezel and window border around the mirrored display.
     var showWindowFrame: Bool = true
+    /// Show the back / home / recents shortcut bar over the mirrored display.
+    var showShortcuts: Bool = false
 }
 
 struct PhoneDevice: Identifiable, Hashable {
@@ -575,6 +577,10 @@ final class AppModel {
         )
     }
 
+    func setShortcuts(deviceID: String, enabled: Bool) {
+        update(deviceID) { $0.settings.showShortcuts = enabled }
+    }
+
     func setKeepAwake(deviceID: String, enabled: Bool) {
         update(deviceID) { $0.settings.keepAwake = enabled }
         lanServer?.setKeepAwake(deviceID: deviceID, enabled: enabled)
@@ -741,7 +747,11 @@ final class AppModel {
             androidVersion: "Android 15",
             batteryLevel: 84,
             wiFi: .connected,
-            bluetooth: .connected
+            bluetooth: .connected,
+            manufacturer: "Samsung",
+            screenWidth: 1440,
+            screenHeight: 3120,
+            densityDpi: 505
         ),
         PhoneDevice(
             id: "oneplus-nord",
@@ -750,7 +760,11 @@ final class AppModel {
             androidVersion: "Android 12",
             batteryLevel: 68,
             wiFi: .connected,
-            bluetooth: .connected
+            bluetooth: .connected,
+            manufacturer: "OnePlus",
+            screenWidth: 1080,
+            screenHeight: 2400,
+            densityDpi: 410
         ),
         PhoneDevice(
             id: "pixel-9-pro",
@@ -759,7 +773,11 @@ final class AppModel {
             androidVersion: "Android 16",
             batteryLevel: 91,
             wiFi: .connected,
-            bluetooth: .idle
+            bluetooth: .idle,
+            manufacturer: "Google",
+            screenWidth: 1280,
+            screenHeight: 2856,
+            densityDpi: 495
         )
     ]
 }

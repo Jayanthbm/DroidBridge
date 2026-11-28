@@ -9,12 +9,28 @@ struct MirrorWindowView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var isDropTargeted = false
-    @State private var isHovering = false
 
     private var device: PhoneDevice? { model.device(withID: deviceID) }
     private var stream: MirrorStream { model.mirrorStream(for: deviceID) }
     private var isFocused: Bool { controlActiveState == .key && model.focusedDeviceID == deviceID }
     private var isFramed: Bool { device?.settings.showWindowFrame ?? true }
+    private var showsShortcuts: Bool { device?.settings.showShortcuts ?? false }
+
+    /// The phone's own panel shape, so the window is the right size before video arrives.
+    private var displayAspect: CGFloat {
+        guard let device, device.screenWidth > 0, device.screenHeight > 0 else {
+            return stream.aspectRatio
+        }
+        return CGFloat(device.screenWidth) / CGFloat(device.screenHeight)
+    }
+
+    /// Window height derived from the real panel: physical inches × a Mac-friendly scale.
+    private var displayHeight: CGFloat {
+        guard let device, device.screenHeight > 0 else { return 840 }
+        let dpi = device.densityDpi > 0 ? CGFloat(device.densityDpi) : 420
+        let inches = CGFloat(device.screenHeight) / dpi
+        return min(980, max(560, inches * 155))
+    }
 
     var body: some View {
         ZStack {
@@ -63,7 +79,7 @@ struct MirrorWindowView: View {
                 )
             }
         }
-        .frame(minWidth: 320, minHeight: 560)
+        .frame(minWidth: 300, minHeight: 480)
         .onAppear {
             model.focus(deviceID: deviceID)
         }
@@ -79,7 +95,7 @@ struct MirrorWindowView: View {
                 model.clearFocus(deviceID: deviceID)
             }
         }
-        .background(WindowAspectView(aspect: stream.aspectRatio))
+        .background(WindowAspectView(aspect: displayAspect, preferredHeight: displayHeight))
         .onDisappear {
             // Closing the window means "stop mirroring". A window closed because
             // the phone stopped (or the session dropped) must not send a stop.
@@ -91,8 +107,8 @@ struct MirrorWindowView: View {
 
     // MARK: Stage
 
-    /// The window is just the phone, scrcpy style. Navigation controls fade in
-    /// on hover so the frame is never covered while you are looking at the screen.
+    /// The window is just the phone, scrcpy style, with a single toggle on the
+    /// trailing edge that reveals the navigation and session shortcuts.
     private func stage(_ device: PhoneDevice) -> some View {
         PhoneBezelView(
             device: device,
@@ -101,32 +117,82 @@ struct MirrorWindowView: View {
             mock: model.isDemoMode,
             framed: isFramed
         )
-        .aspectRatio(stream.aspectRatio, contentMode: .fit)
+        .aspectRatio(displayAspect, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottom) {
-            if isHovering {
-                navigationBar
-                    .padding(.bottom, 16)
+            if showsShortcuts {
+                shortcutBar(device)
+                    .padding(.bottom, 18)
                     .transition(.opacity.combined(with: .offset(y: 6)))
             }
         }
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.18)) {
-                isHovering = hovering
-            }
+        .overlay(alignment: .trailing) {
+            shortcutsToggle(device)
+                .padding(.trailing, 10)
         }
     }
 
-    // MARK: Bottom navigation
+    // MARK: Shortcuts
 
-    private var navigationBar: some View {
-        HStack(spacing: 6) {
+    private func shortcutsToggle(_ device: PhoneDevice) -> some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.18)) {
+                model.setShortcuts(deviceID: deviceID, enabled: !device.settings.showShortcuts)
+            }
+        } label: {
+            Image(systemName: device.settings.showShortcuts
+                  ? "chevron.backward.circle.fill"
+                  : "chevron.backward.circle")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(device.settings.showShortcuts ? AppTheme.accent : .secondary)
+                .frame(width: 26, height: 40)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular, in: .rect(cornerRadius: 13))
+        .help(device.settings.showShortcuts
+              ? "Hide the back, home and recents shortcuts"
+              : "Show the back, home and recents shortcuts")
+    }
+
+    private func shortcutBar(_ device: PhoneDevice) -> some View {
+        HStack(spacing: 4) {
             navButton(.back, title: "Back", symbol: "chevron.backward")
             navButton(.home, title: "Home", symbol: "circle")
             navButton(.recents, title: "Recents", symbol: "square")
+
+            Rectangle()
+                .fill(.white.opacity(0.14))
+                .frame(width: 1, height: 16)
+                .padding(.horizontal, 3)
+
+            iconButton(
+                device.settings.audioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill",
+                help: device.settings.audioEnabled ? "Mute phone audio" : "Unmute phone audio"
+            ) {
+                model.setAudio(deviceID: deviceID, enabled: !device.settings.audioEnabled)
+            }
+
+            iconButton("doc.on.clipboard", help: "Sync clipboard") {
+                model.syncClipboard(deviceID: deviceID)
+            }
+
+            iconButton("stop.fill", help: "Stop mirroring") {
+                model.stopMirroring(deviceID: deviceID)
+                dismissWindow(id: "mirror", value: deviceID)
+            }
         }
         .padding(6)
         .glassEffect(.regular, in: .capsule)
+    }
+
+    private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 24, height: 22)
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 
     private func navButton(_ navigation: HIDNavigation, title: String, symbol: String) -> some View {
@@ -390,9 +456,12 @@ struct PhoneBezelView: View {
 
 private struct WindowAspectView: NSViewRepresentable {
     let aspect: CGFloat
+    /// Height taken from the phone's real panel size, before the visible screen caps it.
+    let preferredHeight: CGFloat
 
     final class Coordinator {
         var lastAspect: CGFloat = 0
+        var lastHeight: CGFloat = 0
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -402,19 +471,23 @@ private struct WindowAspectView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        guard aspect > 0, abs(context.coordinator.lastAspect - aspect) > 0.001 else { return }
+        guard aspect > 0 else { return }
+        guard abs(context.coordinator.lastAspect - aspect) > 0.001
+            || abs(context.coordinator.lastHeight - preferredHeight) > 0.5 else { return }
         context.coordinator.lastAspect = aspect
+        context.coordinator.lastHeight = preferredHeight
         DispatchQueue.main.async {
             guard let window = nsView.window else { return }
             window.contentAspectRatio = NSSize(width: aspect, height: 1)
-            var height = max(window.contentLayoutRect.height, 560)
+            let available = (window.screen?.visibleFrame.height ?? 860) - 60
+            var height = min(max(preferredHeight, 480), available)
             var width = height * aspect
-            if width < 360 {
-                width = 360
+            if width < 300 {
+                width = 300
                 height = width / aspect
             }
-            if width > 1400 {
-                width = 1400
+            if width > 1200 {
+                width = 1200
                 height = width / aspect
             }
             window.setContentSize(NSSize(width: width, height: height))
