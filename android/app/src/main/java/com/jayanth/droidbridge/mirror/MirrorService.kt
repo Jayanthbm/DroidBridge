@@ -27,6 +27,8 @@ class MirrorService : Service() {
         private const val EXTRA_RESULT_DATA = "resultData"
         private const val CHANNEL_ID = "droidbridge.mirroring"
         private const val NOTIFICATION_ID = 4201
+        private const val REQUEST_CHANNEL_ID = "droidbridge.requests"
+        private const val REQUEST_NOTIFICATION_ID = 4202
 
         @Volatile
         var isRunning = false
@@ -61,6 +63,53 @@ class MirrorService : Service() {
 
         fun requestKeyFrame() {
             instance?.encoder?.requestKeyFrame()
+        }
+
+        /**
+         * The Mac cannot start capture itself: Android only hands out a
+         * MediaProjection token to a foreground activity after the person
+         * holding the phone approves it. So the Mac's request becomes a
+         * notification the user can tap, which opens the consent dialog.
+         */
+        fun promptStart(context: Context) {
+            if (isRunning) {
+                android.util.Log.i("DroidBridge", "Mirror request ignored, already running")
+                return
+            }
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                REQUEST_CHANNEL_ID,
+                "Requests from your Mac",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Prompts your Mac sends to this phone."
+            }
+            manager.createNotificationChannel(channel)
+
+            val open = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("autoMirror", true)
+            }
+            val pending = PendingIntent.getActivity(
+                context,
+                2,
+                open,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = Notification.Builder(context, REQUEST_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("Start mirroring?")
+                .setContentText("Your Mac is ready. Tap to share this screen.")
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .setPriority(Notification.PRIORITY_HIGH)
+                .build()
+            manager.notify(REQUEST_NOTIFICATION_ID, notification)
+        }
+
+        fun dismissStartPrompt(context: Context) {
+            context.getSystemService(NotificationManager::class.java)
+                ?.cancel(REQUEST_NOTIFICATION_ID)
         }
 
         private fun setRunning(value: Boolean) {
@@ -160,6 +209,7 @@ class MirrorService : Service() {
                 },
             )
             encoder = screenEncoder
+            dismissStartPrompt(this)
             setRunning(true)
             acquireWakeLock()
             screenEncoder.start()

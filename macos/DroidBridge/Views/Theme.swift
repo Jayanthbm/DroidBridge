@@ -18,8 +18,16 @@ enum AppTheme {
 /// icon: a navy squircle holding a lavender screen with a mint base bar.
 struct BrandMark: View {
     var size: CGFloat = 34
+    /// A phone is being mirrored right now: the panel lights up and a red
+    /// live badge appears, so the Dock tile reads differently mid-session.
+    var live: Bool = false
 
     private var radius: CGFloat { size * 0.28 }
+    private var panelColor: Color {
+        live
+            ? Color(red: 0.35, green: 0.79, blue: 1.0)
+            : Color(red: 0.49, green: 0.42, blue: 1.0)
+    }
 
     var body: some View {
         ZStack {
@@ -38,27 +46,61 @@ struct BrandMark: View {
             VStack(spacing: size * 0.07) {
                 ZStack {
                     RoundedRectangle(cornerRadius: size * 0.09, style: .continuous)
-                        .fill(Color(red: 0.49, green: 0.42, blue: 1.0))
+                        .fill(panelColor)
                     RoundedRectangle(cornerRadius: size * 0.06, style: .continuous)
                         .fill(.white)
                         .padding(size * 0.055)
                     RoundedRectangle(cornerRadius: size * 0.045, style: .continuous)
-                        .fill(Color(red: 0.08, green: 0.10, blue: 0.18))
+                        .fill(live
+                              ? Color(red: 0.05, green: 0.30, blue: 0.52)
+                              : Color(red: 0.08, green: 0.10, blue: 0.18))
                         .padding(size * 0.125)
                 }
                 .frame(width: size * 0.63, height: size * 0.45)
 
                 Capsule()
-                    .fill(Color(red: 0.56, green: 0.95, blue: 0.89))
+                    .fill(live ? AppTheme.green : Color(red: 0.56, green: 0.95, blue: 0.89))
                     .frame(width: size * 0.42, height: size * 0.06)
             }
         }
         .frame(width: size, height: size)
+        .overlay(alignment: .topTrailing) {
+            if live {
+                Circle()
+                    .fill(AppTheme.red)
+                    .frame(width: size * 0.22, height: size * 0.22)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(.white.opacity(0.92), lineWidth: max(1, size * 0.018))
+                    }
+                    .padding(size * 0.04)
+            }
+        }
         .overlay {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(.white.opacity(0.10), lineWidth: 1)
+                .strokeBorder(.white.opacity(0.10), lineWidth: max(1, size * 0.012))
         }
         .shadow(color: AppTheme.accent.opacity(0.25), radius: size * 0.22, y: size * 0.08)
+    }
+}
+
+// MARK: - Dock icon
+
+/// The Dock tile of a running app comes from `applicationIconImage`, so the
+/// static asset catalog icon is swapped for a live variant while a phone is
+/// being mirrored.
+@MainActor
+enum DockIcon {
+    static func apply(live: Bool) {
+        guard let image = render(live: live) else { return }
+        NSApplication.shared.applicationIconImage = image
+    }
+
+    private static func render(live: Bool) -> NSImage? {
+        let renderer = ImageRenderer(content: BrandMark(size: 1024, live: live))
+        renderer.scale = 1
+        guard let cgImage = renderer.cgImage else { return nil }
+        return NSImage(cgImage: cgImage, size: NSSize(width: 512, height: 512))
     }
 }
 
@@ -182,32 +224,6 @@ struct SectionLabel: View {
             .font(.system(size: 10, weight: .bold))
             .tracking(1.1)
             .foregroundStyle(.secondary)
-    }
-}
-
-struct FeatureCard: View {
-    let symbol: String
-    let title: String
-    let detail: String
-    var tint: Color = AppTheme.accent
-
-    var body: some View {
-        GlassCard(padding: 16, cornerRadius: 20) {
-            VStack(alignment: .leading, spacing: 9) {
-                Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 36, height: 36)
-                    .background(tint.opacity(0.13), in: .rect(cornerRadius: 10))
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(detail)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
     }
 }
 

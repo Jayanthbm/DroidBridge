@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import com.jayanth.droidbridge.mirror.MirrorLauncher
 import com.jayanth.droidbridge.mirror.MirrorService
 import com.jayanth.droidbridge.network.BridgeLink
 import com.jayanth.droidbridge.ui.DroidBridgeApp
@@ -29,6 +30,11 @@ class MainActivity : ComponentActivity() {
         if (result.resultCode == RESULT_OK && data != null) {
             MirrorService.start(this, result.resultCode, data)
             window.decorView.post { updateKeepScreenOn() }
+        } else {
+            // Declined or dismissed: tell the Mac so its mirror window does not
+            // sit there waiting for frames that will never arrive.
+            android.util.Log.i("DroidBridge", "Screen capture prompt declined")
+            BridgeLink.active?.sendMirrorDeclined()
         }
     }
 
@@ -64,11 +70,17 @@ class MainActivity : ComponentActivity() {
         // is the supported fallback for pushing phone text to the Mac.
         BridgeLink.appInForeground = true
         BridgeLink.active?.syncClipboardOnForeground()
+        // While this activity is visible a mirror request can go straight to the
+        // system consent sheet instead of waiting in the notification shade.
+        MirrorLauncher.attach {
+            if (!MirrorService.isRunning) toggleMirroring()
+        }
         updateKeepScreenOn()
     }
 
     override fun onPause() {
         BridgeLink.appInForeground = false
+        MirrorLauncher.detach()
         super.onPause()
     }
 

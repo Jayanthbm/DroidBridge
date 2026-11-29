@@ -214,10 +214,6 @@ struct DeviceDetailView: View {
                         header(device)
                         actions(device)
 
-                        SectionLabel(text: "Capabilities")
-                            .padding(.leading, 4)
-                            .padding(.bottom, -8)
-
                         if showSettings {
                             DeviceSettingsPanel(
                                 device: device,
@@ -236,7 +232,7 @@ struct DeviceDetailView: View {
                             .transition(.opacity.combined(with: .move(edge: .top)))
                         }
 
-                        featureGrid
+                        capabilities
                     }
                     .padding(26)
                 }
@@ -327,133 +323,224 @@ struct DeviceDetailView: View {
             .padding(.horizontal, 14)
     }
 
-    private func actions(_ device: PhoneDevice) -> some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 9) {
-                Button {
-                    model.startMirroring(deviceID: device.id)
-                    openWindow(id: "mirror", value: device.id)
-                } label: {
-                    Label("Start Mirroring", systemImage: "play.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .fixedSize()
+    // MARK: Capabilities
+
+    /// A compact reference for what this session can do. It used to be five
+    /// large cards that pushed the controls off screen.
+    private var capabilities: some View {
+        GlassCard(padding: 16, cornerRadius: 18) {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionLabel(text: "What this session can do")
+
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)],
+                    alignment: .leading,
+                    spacing: 12
+                ) {
+                    capability(
+                        "play.rectangle", "Screen mirroring",
+                        "H.264 over TLS 1.3 on Wi-Fi", AppTheme.accent
+                    )
+                    capability(
+                        "keyboard", "Keyboard & mouse",
+                        "Bluetooth HID, no ADB or accessibility", AppTheme.violet
+                    )
+                    capability(
+                        "doc.on.clipboard", "Clipboard sync",
+                        "Text, both directions", AppTheme.teal
+                    )
+                    capability(
+                        "arrow.down.doc", "File transfer",
+                        "Drag in, or Send File to Downloads", AppTheme.green
+                    )
                 }
-                .buttonStyle(.glassProminent)
-                .controlSize(.large)
-                .tint(AppTheme.accent)
-
-                Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                        showSettings.toggle()
-                    }
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .fixedSize()
-                }
-                .buttonStyle(.glass)
-                .controlSize(.large)
-                .tint(showSettings ? AppTheme.accent : .primary)
-
-                Spacer(minLength: 8)
-
-                Button {
-                    model.disconnect(deviceID: device.id)
-                } label: {
-                    Label("Disconnect", systemImage: "xmark")
-                        .labelStyle(.titleAndIcon)
-                        .fixedSize()
-                }
-                .buttonStyle(DangerGlassButtonStyle())
-                .controlSize(.large)
-            }
-
-            HStack(spacing: 9) {
-                Button {
-                    model.syncClipboard(deviceID: device.id)
-                } label: {
-                    Label("Sync Clipboard", systemImage: "doc.on.clipboard")
-                        .font(.system(size: 12, weight: .medium))
-                        .fixedSize()
-                }
-                .buttonStyle(.glass)
-                .controlSize(.regular)
-
-                Button {
-                    isImportingFiles = true
-                } label: {
-                    Label("Send File", systemImage: "arrow.up.doc")
-                        .font(.system(size: 12, weight: .medium))
-                        .fixedSize()
-                }
-                .buttonStyle(.glass)
-                .controlSize(.regular)
-                .help("Send a file to the phone's Downloads folder over Wi-Fi")
-
-                if device.bluetooth != .connected {
-                    Button {
-                        model.beginBluetoothSetup(deviceID: device.id)
-                    } label: {
-                        Label("Bluetooth Setup", systemImage: "keyboard.badge.ellipsis")
-                            .font(.system(size: 12, weight: .medium))
-                            .fixedSize()
-                    }
-                    .buttonStyle(.glass)
-                    .controlSize(.regular)
-                    .tint(AppTheme.violet)
-                    .help("Pair this Mac as a Bluetooth keyboard and mouse")
-                }
-
-                Spacer(minLength: 0)
-
-                Text(model.staleBluetoothDeviceID == device.id
-                     ? "Disconnect this Mac in Android Bluetooth settings, then connect again"
-                     : device.bluetooth == .connected
-                        ? "Keyboard and mouse are live on this phone"
-                        : "Pair Bluetooth HID to control this phone")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(model.staleBluetoothDeviceID == device.id ? AnyShapeStyle(AppTheme.amber) : AnyShapeStyle(.tertiary))
-                    .lineLimit(1)
             }
         }
     }
 
-    private var featureGrid: some View {
-        LazyVGrid(
-            columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
-            spacing: 12
-        ) {
-            FeatureCard(
-                symbol: "play.rectangle",
-                title: "Screen Mirroring (Wi-Fi)",
-                detail: "H.264 over the encrypted session with automatic rotation and FLAG_SECURE privacy blackout.",
-                tint: AppTheme.accent
-            )
-            FeatureCard(
-                symbol: "keyboard",
-                title: "Keyboard & Mouse (Bluetooth)",
-                detail: "Classic HID keyboard and pointer. No Accessibility Service and no ADB at runtime.",
-                tint: AppTheme.violet
-            )
-            FeatureCard(
-                symbol: "doc.on.clipboard",
-                title: "Clipboard Sync",
-                detail: "Bidirectional text sync over Wi-Fi, with a foreground-tap fallback when Android is backgrounded.",
-                tint: AppTheme.teal
-            )
-            FeatureCard(
-                symbol: "square.stack.3d.up",
-                title: "Multi-Device Ready",
-                detail: "Connect several phones at once. Bluetooth HID input follows the focused mirroring window.",
-                tint: AppTheme.green
-            )
-            FeatureCard(
-                symbol: "arrow.down.doc",
-                title: "File Transfer",
-                detail: "Drag a file onto the mirror window or use Send File. It lands in the phone's Downloads folder.",
-                tint: AppTheme.amber
-            )
+    private func capability(
+        _ symbol: String,
+        _ title: String,
+        _ detail: String,
+        _ tint: Color
+    ) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 24, height: 24)
+                .background(tint.opacity(0.13), in: .rect(cornerRadius: 7))
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text(detail)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    // MARK: Actions
+
+    /// One primary action per state, a quiet icon pair beside it, and the
+    /// session tools grouped in a single segmented strip underneath.
+    private func actions(_ device: PhoneDevice) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                primaryAction(device)
+
+                secondaryAction(
+                    "Settings",
+                    "slider.horizontal.3",
+                    help: showSettings ? "Hide device settings" : "Show stream, audio and clipboard settings",
+                    active: showSettings
+                ) {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                        showSettings.toggle()
+                    }
+                }
+
+                secondaryAction(
+                    "Disconnect",
+                    "power",
+                    help: "End this session. The phone stays paired and can reconnect.",
+                    tint: AppTheme.red,
+                    enabled: device.wiFi != .disconnected
+                ) {
+                    model.disconnect(deviceID: device.id)
+                }
+            }
+
+            toolStrip(device)
+
+            Text(statusHint(device))
+                .font(.system(size: 10.5))
+                .foregroundStyle(model.staleBluetoothDeviceID == device.id
+                                 ? AnyShapeStyle(AppTheme.amber)
+                                 : AnyShapeStyle(.tertiary))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func primaryAction(_ device: PhoneDevice) -> some View {
+        let offline = device.wiFi != .connected
+        let mirroring = !offline && model.isMirroring(deviceID: device.id)
+        Button {
+            if offline {
+                model.reconnect(deviceID: device.id)
+            } else if mirroring {
+                model.stopMirroring(deviceID: device.id)
+            } else {
+                model.startMirroring(deviceID: device.id)
+                openWindow(id: "mirror", value: device.id)
+            }
+        } label: {
+            Label(
+                offline ? "Reconnect" : (mirroring ? "Stop Mirroring" : "Start Mirroring"),
+                systemImage: offline ? "arrow.clockwise" : (mirroring ? "stop.fill" : "play.fill")
+            )
+            .font(.system(size: 13, weight: .semibold))
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.glassProminent)
+        .controlSize(.large)
+        .tint(AppTheme.accent)
+        .help(offline
+              ? "Bring this phone back onto the same Wi-Fi network"
+              : mirroring
+                ? "Stop streaming and release the phone's capture session"
+                : "Open the mirror window and ask the phone to share its screen")
+    }
+
+    private func secondaryAction(
+        _ title: String,
+        _ symbol: String,
+        help: String,
+        tint: Color = .primary,
+        active: Bool = false,
+        enabled: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(active ? AppTheme.accent : tint)
+                .fixedSize()
+        }
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
+        .help(help)
+    }
+
+    private func toolStrip(_ device: PhoneDevice) -> some View {
+        let online = device.wiFi == .connected
+        return HStack(spacing: 0) {
+            toolButton("Clipboard", "doc.on.clipboard", enabled: online) {
+                model.syncClipboard(deviceID: device.id)
+            }
+            toolDivider
+            toolButton("Send File", "arrow.up.doc", enabled: online) {
+                isImportingFiles = true
+            }
+            if device.bluetooth != .connected {
+                toolDivider
+                toolButton("Bluetooth", "keyboard", enabled: online) {
+                    model.beginBluetoothSetup(deviceID: device.id)
+                }
+            }
+        }
+        .padding(4)
+        .frame(maxWidth: .infinity)
+        .glassEffect(.regular, in: .rect(cornerRadius: 14))
+    }
+
+    private func toolButton(
+        _ title: String,
+        _ symbol: String,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
+        .help(enabled ? "" : "This phone is offline")
+    }
+
+    private var toolDivider: some View {
+        Rectangle()
+            .fill(.white.opacity(0.10))
+            .frame(width: 1, height: 16)
+    }
+
+    private func statusHint(_ device: PhoneDevice) -> String {
+        if model.staleBluetoothDeviceID == device.id {
+            return "Disconnect this Mac in Android Bluetooth settings, then connect again."
+        }
+        if device.wiFi == .disconnected {
+            return "Offline. The pairing is kept, so Reconnect works without a new code."
+        }
+        if device.bluetooth == .connected {
+            return "Keyboard and mouse are live on this phone."
+        }
+        return "Pair Bluetooth HID to use this Mac's keyboard, mouse and navigation keys."
     }
 }
 

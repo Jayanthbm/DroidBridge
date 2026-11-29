@@ -38,6 +38,11 @@ enum LanServerEvent: Sendable {
     case disconnected(deviceID: String, reason: String)
     case video(deviceID: String, payload: Data)
     case mirrorStopped(deviceID: String)
+    /// The phone reports no capture running. Only used to reconcile a stream
+    /// that was live, never to close a window that is still waiting for frames.
+    case mirrorIdle(deviceID: String)
+    /// The phone's screen-capture prompt was declined or dismissed.
+    case mirrorDeclined(deviceID: String)
     case clipboard(deviceID: String, text: String)
     case fileSent(deviceID: String, name: String)
     case failed(String)
@@ -81,6 +86,14 @@ final class LanServer {
     }
 
     func start() {
+        startAdvertising()
+    }
+
+    /// Advertising is the Mac's "open for business" signal: a phone that is
+    /// idle only dials in while this service is present, so withdrawing it is
+    /// what makes Disconnect stick, and publishing it again is what Reconnect
+    /// on the Mac does.
+    func startAdvertising() {
         guard listener == nil else { return }
         do {
             let tls = NWProtocolTLS.Options()
@@ -123,14 +136,20 @@ final class LanServer {
     }
 
     func stop() {
-        listener?.cancel()
-        listener = nil
+        stopAdvertising()
         for session in sessions.values {
             session.connection.cancel()
         }
         sessions.removeAll()
+    }
+
+    func stopAdvertising() {
+        listener?.cancel()
+        listener = nil
         port = nil
     }
+
+    var isAdvertising: Bool { listener != nil }
 
     func confirmPairing(sessionID: UUID) {
         guard let session = sessions[sessionID], !session.connected else { return }
@@ -152,16 +171,37 @@ final class LanServer {
     func disconnect(deviceID: String) {
         guard let session = sessions.values.first(where: { $0.deviceID == deviceID }) else { return }
         session.closing = true
-        sendControl("disconnect", to: session)
+        // Withdraw the service before telling the phone, so an idle phone does
+        // not immediately find us again and undo the disconnect.
+        if sessions.count <= 1 {
+            stopAdvertising()
+        }
         // Let the phone consume the control frame and close its side cleanly.
         // Cancelling the server connection immediately can deliver EOF first,
         // which makes the phone treat a deliberate disconnect as a network
         // drop and reconnect automatically.
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .milliseconds(800))
             guard let self, let session = self.sessions[session.id], session.closing else { return }
-            self.drop(session, reason: "Disconnected from Mac")
+            self.sendControl("disconnect", to: session)
+            try? await Task.sleep(for: .seconds(2))
+            guard let live = self.sessions[session.id], live.closing else { return }
+            self.drop(live, reason: "Disconnected from Mac")
         }
+    }
+
+    /// Reopens the Mac to a phone that gave up on the socket. The phone dials
+    /// back on its own once it sees the service again, so this needs no
+    /// notification and no pairing.
+    func reopenForReconnect() {
+        startAdvertising()
+    }
+
+    /// Asks a still-connected phone to drop its half-dead socket and dial in
+    /// again immediately instead of waiting for the heartbeat to time out.
+    func requestReconnect(deviceID: String) {
+        guard let session = sessions.values.first(where: { $0.deviceID == deviceID }) else { return }
+        sendControl("reconnect", to: session)
     }
 
     func waitForPairingDevice() {
@@ -177,6 +217,15 @@ final class LanServer {
         guard let session = sessions.values.first(where: { $0.deviceID == deviceID }) else { return }
         sendControl("stop_mirror", to: session)
     }
+
+    /// Android requires the person holding the phone to grant screen capture,
+    /// so this only raises a prompt there; the phone still owns the start.
+    func requestMirroring(deviceID: String) {
+        guard let session = sessions.values.first(where: { $0.deviceID == deviceID }) else { return }
+        sendControl("start_mirror", to: session)
+    }
+
+    var hasSession: Bool { !sessions.isEmpty }
 
     // MARK: Clipboard & files
 
@@ -407,6 +456,11 @@ final class LanServer {
     }
 
     private func handleControl(_ control: WireControl, session: PeerSession) throws {
+        // The periodic mirror state would flood the log; everything else is rare
+        // enough to be worth a line.
+        if control.action != "mirror_state" {
+            Self.logger.notice("Control \(control.action, privacy: .public)")
+        }
         switch control.action {
         case "pair_confirm":
             guard session.pairCode != nil else { return }
@@ -423,6 +477,15 @@ final class LanServer {
             if let deviceID = session.deviceID {
                 eventHandler?(.mirrorStopped(deviceID: deviceID))
             }
+        case "mirror_declined":
+            if let deviceID = session.deviceID {
+                eventHandler?(.mirrorDeclined(deviceID: deviceID))
+            }
+        case "mirror_state":
+            // Repeated with every heartbeat so a lost stop frame cannot leave a
+            // frozen mirror window behind.
+            guard let deviceID = session.deviceID, control.value == "off" else { return }
+            eventHandler?(.mirrorIdle(deviceID: deviceID))
         default:
             break
         }

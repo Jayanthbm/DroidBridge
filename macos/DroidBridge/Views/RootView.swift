@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
@@ -39,6 +40,9 @@ struct RootView: View {
             openWindow(id: "mirror", value: deviceID)
         }
         .task {
+            // The Dock tile reads the running app's icon, not the bundle's, so a
+            // cached or partially compiled .icns can leave a blank tile.
+            DockIcon.apply(live: false)
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--demo-mirror"),
                let deviceID = model.selectedDeviceID {

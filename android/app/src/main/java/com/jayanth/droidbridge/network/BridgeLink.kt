@@ -13,6 +13,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -117,6 +120,24 @@ class BridgeLink(
         start(allowNewPairing = trust.load() != null, autoPair = autoPair)
     }
 
+    /**
+     * Drops whatever socket we hold and starts looking again right away, so a
+     * Mac that thinks the link is dead does not have to wait for a heartbeat
+     * timeout before the phone shows up.
+     */
+    private fun forceReconnect() {
+        manualDisconnect = false
+        if (!started) {
+            start(allowNewPairing = trust.load() != null, autoPair = autoPair)
+            return
+        }
+        generation++
+        closeSocket()
+        connecting = false
+        main.post { emit(LinkEvent.Searching) }
+        scope.launch { beginDiscovery() }
+    }
+
     fun disconnect() {
         manualDisconnect = true
         started = false
@@ -187,12 +208,28 @@ class BridgeLink(
 
     private fun fingerprint(text: String): String = "${text.length}:${text.hashCode()}"
 
-    fun sendMirrorStopped() {
+    fun sendMirrorStopped() = sendControlNow("mirror_stopped", 700)
+
+    /** The capture prompt was dismissed, so the Mac can drop its waiting window. */
+    fun sendMirrorDeclined() = sendControlNow("mirror_declined", 500)
+
+    /**
+     * Control frames are usually fire-and-forget, but these two are sent while
+     * the UI or service is going away, so a write from the main thread waits for
+     * the frame to leave the socket instead of racing process teardown.
+     */
+    private fun sendControlNow(action: String, waitMillis: Long) {
         if (!started) return
-        val frame = WireProtocol.control("mirror_stopped")
-        // Called from the service on the main thread, so write off it. A stop
-        // notice is best-effort and must not tear down a healthy session.
-        scope.launch { runCatching { send(frame) } }
+        val frame = WireProtocol.control(action)
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runBlocking {
+                withTimeoutOrNull(waitMillis) {
+                    withContext(Dispatchers.IO) { runCatching { send(frame) } }
+                }
+            }
+        } else {
+            scope.launch { runCatching { send(frame) } }
+        }
     }
 
     fun sendVideo(
@@ -332,9 +369,37 @@ class BridgeLink(
                                 }
 
                                 "disconnect" -> {
-                                    manualDisconnect = true
-                                    started = false
-                                    emit(LinkEvent.Disconnected("Disconnected from Mac", willReconnect = false))
+                                    // The Mac keeps the pairing and stops
+                                    // advertising, so stay willing to dial back
+                                    // in the moment it reopens. That is what
+                                    // Reconnect on the Mac relies on.
+                                    manualDisconnect = false
+                                    started = true
+                                    closeSocket()
+                                    emit(
+                                        LinkEvent.Disconnected(
+                                            "Disconnected from Mac",
+                                            willReconnect = true,
+                                        ),
+                                    )
+                                    return@launch
+                                }
+
+                                "start_mirror" -> {
+                                    // Foreground: the consent sheet can open
+                                    // directly. Background: a tap-to-open
+                                    // notification is the only allowed route.
+                                    val taken = appInForeground &&
+                                        com.jayanth.droidbridge.mirror.MirrorLauncher.request()
+                                    if (!taken) {
+                                        com.jayanth.droidbridge.mirror.MirrorService
+                                            .promptStart(appContext)
+                                    }
+                                }
+
+                                "reconnect" -> {
+                                    android.util.Log.i("DroidBridge", "Mac asked for a fresh session")
+                                    forceReconnect()
                                     return@launch
                                 }
 
@@ -417,6 +482,11 @@ class BridgeLink(
                 delay(5_000)
                 if (socket == null) break
                 send(WireProtocol.ping())
+                // Mirroring is owned by this phone, so keep telling the Mac
+                // whether a capture is running. A single lost stop frame used
+                // to leave the Mac showing a frozen last frame forever.
+                val state = if (com.jayanth.droidbridge.mirror.MirrorService.isRunning) "on" else "off"
+                send(WireProtocol.control("mirror_state", state))
             }
         }
     }

@@ -72,6 +72,7 @@ struct MirrorWindowView: View {
         .frame(minWidth: 300, minHeight: 480)
         .onAppear {
             model.focus(deviceID: deviceID)
+            stream.beginSession()
         }
         .onChange(of: stream.isStopped) { _, stopped in
             if stopped {
@@ -109,6 +110,13 @@ struct MirrorWindowView: View {
         )
         .aspectRatio(displayAspect, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            // A dropped link must not look like a live picture of the phone.
+            if device.wiFi != .connected && stream.hasVideo {
+                offlineOverlay(device)
+                    .transition(.opacity)
+            }
+        }
         .overlay(alignment: .bottom) {
             if showsShortcuts {
                 shortcutBar(device)
@@ -120,6 +128,31 @@ struct MirrorWindowView: View {
             shortcutsToggle(device)
                 .padding(.trailing, 10)
         }
+    }
+
+    private func offlineOverlay(_ device: PhoneDevice) -> some View {
+        ZStack {
+            Color.black.opacity(0.6)
+            VStack(spacing: 9) {
+                if device.wiFi == .reconnecting {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                }
+                Text(device.wiFi == .reconnecting
+                     ? "Reconnecting to \(device.name)…"
+                     : "\(device.name) is offline")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("This is the last frame the phone sent.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        }
+        .allowsHitTesting(false)
     }
 
     // MARK: Shortcuts
@@ -290,9 +323,10 @@ struct PhoneBezelView: View {
                         .font(.system(size: 28, weight: .light))
                     Text("Waiting for phone stream")
                         .font(.system(size: 12, weight: .semibold))
-                    Text("Start Screen Mirroring on your phone.")
+                    Text("Approve the screen-capture prompt on your phone.")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
                 .foregroundStyle(.white.opacity(0.8))
             }

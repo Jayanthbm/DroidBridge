@@ -178,6 +178,10 @@ final class AppModel {
     @ObservationIgnored private var lastAppliedRemoteClipboard: String?
     @ObservationIgnored private var lastSentClipboard: String?
     @ObservationIgnored private var autoOpenedMirror: Set<String> = []
+    @ObservationIgnored private var dockIconLive: Bool?
+    /// When a mirror window was opened and asked the phone to cast, so a start
+    /// that never produces frames can be given up on.
+    @ObservationIgnored private var mirrorRequestedAt: [String: Date] = [:]
     @ObservationIgnored private var streams: [String: MirrorStream] = [:]
     @ObservationIgnored private let runsDemo: Bool
     @ObservationIgnored private let bluetoothHID = BluetoothHIDController()
@@ -311,6 +315,50 @@ final class AppModel {
         }
     }
 
+    /// True while the phone is sending frames for this device, i.e. a mirror
+    /// session is open. Cleared when the phone stops or the window closes.
+    /// Tears down a local mirror session. `notify` is false for the periodic
+    /// reconciliation, which must not announce anything or close a window that
+    /// is still waiting for its first frame.
+    private func endMirrorSession(deviceID: String, notify: Bool, force: Bool = false) {
+        let wasLive = streams[deviceID].map { $0.hasVideo && !$0.isStopped } ?? false
+        // A start that was asked for a while ago and still has no frames is not
+        // coming: the phone declined, or the request never landed.
+        let abandonedRequest = mirrorRequestedAt[deviceID]
+            .map { Date().timeIntervalSince($0) > 20 } ?? false
+        guard force || notify || wasLive || abandonedRequest else { return }
+        mirrorRequestedAt[deviceID] = nil
+        autoOpenedMirror.remove(deviceID)
+        streams[deviceID]?.markStopped()
+        // Keep the stopped flag (it closes the window) but drop the picture, so
+        // the next window cannot open on the previous session's last frame.
+        streams[deviceID]?.discardFrames()
+        refreshDockIcon()
+        inputRouter.release(deviceID: deviceID)
+        if focusedDeviceID == deviceID {
+            focusedDeviceID = nil
+        }
+        if notify, let name = device(withID: deviceID)?.name {
+            showToast("Screen mirroring stopped on \(name)", symbol: "stop.circle")
+        }
+    }
+
+    func isMirroring(deviceID: String) -> Bool {
+        guard let stream = streams[deviceID] else { return false }
+        return stream.hasVideo && !stream.isStopped
+    }
+
+    /// Swaps the Dock tile for the live artwork while any phone is streaming.
+    /// Renders only on transitions, never per frame.
+    private func refreshDockIcon() {
+        let live = devices.contains { device in
+            device.wiFi == .connected && isMirroring(deviceID: device.id)
+        }
+        guard live != dockIconLive else { return }
+        dockIconLive = live
+        DockIcon.apply(live: live)
+    }
+
     func mirrorStream(for deviceID: String) -> MirrorStream {
         if let stream = streams[deviceID] { return stream }
         let stream = MirrorStream { [weak self] in
@@ -394,6 +442,7 @@ final class AppModel {
             }
             let stream = mirrorStream(for: deviceID)
             stream.enqueue(payload)
+            refreshDockIcon()
             // A phone-initiated mirror session opens its window once per session.
             if stream.hasVideo,
                !autoOpenedMirror.contains(deviceID),
@@ -410,19 +459,20 @@ final class AppModel {
             showToast("Saved \(name) to \(phone)'s Downloads", symbol: "arrow.down.doc.fill")
 
         case .mirrorStopped(let deviceID):
-            autoOpenedMirror.remove(deviceID)
-            streams[deviceID]?.markStopped()
-            inputRouter.release(deviceID: deviceID)
-            if focusedDeviceID == deviceID {
-                focusedDeviceID = nil
-            }
-            if let name = device(withID: deviceID)?.name {
-                showToast("Screen mirroring stopped on \(name)", symbol: "stop.circle")
-            }
+            endMirrorSession(deviceID: deviceID, notify: true)
+
+        case .mirrorIdle(let deviceID):
+            endMirrorSession(deviceID: deviceID, notify: false)
+
+        case .mirrorDeclined(let deviceID):
+            endMirrorSession(deviceID: deviceID, notify: false, force: true)
+            let name = device(withID: deviceID)?.name ?? "the phone"
+            showToast("Screen share was cancelled on \(name)", symbol: "xmark.circle")
 
         case .disconnected(let deviceID, let reason):
             guard let index = devices.firstIndex(where: { $0.id == deviceID }) else { return }
             devices[index].wiFi = .reconnecting
+            refreshDockIcon()
             // Keep the mirror window: the session reconnects and the phone keeps
             // streaming. Only an explicit stop closes it.
             inputRouter.release(deviceID: deviceID)
@@ -572,11 +622,20 @@ final class AppModel {
 
     func startMirroring(deviceID: String) {
         guard let device = device(withID: deviceID) else { return }
+        guard device.wiFi == .connected else {
+            showToast("\(device.name) is offline. Reconnect first.", symbol: "wifi.exclamationmark")
+            return
+        }
         bluetoothHID.start()
         if focusedDeviceID != deviceID { inputRouter.release() }
         focusedDeviceID = deviceID
+        mirrorRequestedAt[deviceID] = Date()
+        streams[deviceID]?.beginSession()
         lanServer?.setKeepAwake(deviceID: deviceID, enabled: device.settings.keepAwake)
-        showToast("Mirroring session opened for \(device.name)", symbol: "play.rectangle.fill")
+        // Android owns the capture consent dialog, so the phone gets a prompt
+        // it can tap; the Mac cannot start the session on its own.
+        lanServer?.requestMirroring(deviceID: deviceID)
+        showToast("Asked \(device.name) to share its screen", symbol: "play.rectangle.fill")
     }
 
     func stopMirroring(deviceID: String) {
@@ -755,7 +814,11 @@ final class AppModel {
         if device.bluetoothAddress != nil {
             update(deviceID) { $0.bluetooth = .reconnecting }
         }
-        showToast("Waiting for \(device.name) to reconnect", symbol: "arrow.clockwise")
+        // Publishing the LAN service is the reconnect signal: an idle phone is
+        // browsing for it and dials straight back in, no prompt involved.
+        lanServer?.reopenForReconnect()
+        lanServer?.requestReconnect(deviceID: deviceID)
+        showToast("Looking for \(device.name)…", symbol: "arrow.clockwise")
     }
 
     func disconnect(deviceID: String) {
@@ -765,15 +828,20 @@ final class AppModel {
             bluetoothHID.endPairing()
             bluetoothPairingStatus = .idle
         }
+        // Disconnecting ends the session but keeps the pair: the phone stays in
+        // the list as offline so it can be reconnected without pairing again.
         guard let index = devices.firstIndex(where: { $0.id == deviceID }) else { return }
-        let removed = devices.remove(at: index)
-        if selectedDeviceID == deviceID {
-            selectedDeviceID = devices.first?.id
+        let name = devices[index].name
+        devices[index].wiFi = .disconnected
+        devices[index].bluetooth = .idle
+        devices[index].bluetoothAddress = nil
+        if selectedDeviceID == nil {
+            selectedDeviceID = deviceID
         }
         if focusedDeviceID == deviceID {
             focusedDeviceID = nil
         }
-        showToast("Disconnected from \(removed.name)", symbol: "xmark.circle.fill")
+        showToast("Disconnected from \(name). It stays paired.", symbol: "xmark.circle.fill")
     }
 
     func resetDemo() {

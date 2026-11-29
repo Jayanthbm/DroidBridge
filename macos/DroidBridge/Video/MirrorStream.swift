@@ -219,6 +219,30 @@ final class MirrorStream {
         isLive = false
     }
 
+    /// Clears the stopped flag when a window opens for a new attempt. Without
+    /// this, a stream that ended earlier still reads `isStopped == true`, so a
+    /// later stop is not a transition and the window never reacts to it.
+    func beginSession() {
+        isStopped = false
+    }
+
+    /// Drops the decoded picture while keeping `isStopped` set, so a window
+    /// opened for a later session shows "waiting" instead of the final frame of
+    /// the previous one.
+    func discardFrames() {
+        displayLayer.flushAndRemoveImage()
+        formatDescription = nil
+        sps = nil
+        pps = nil
+        hasVideo = false
+        isLive = false
+        frameCount = 0
+        width = 0
+        height = 0
+        rotation = 0
+        decodeError = nil
+    }
+
     func reset() {
         displayLayer.flushAndRemoveImage()
         formatDescription = nil
