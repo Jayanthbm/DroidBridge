@@ -1,4 +1,7 @@
 @preconcurrency import AppKit
+import os
+
+private let inputLog = Logger(subsystem: "com.jayanth.droidbridge", category: "input")
 
 private struct UncheckedEvent: @unchecked Sendable {
     let value: NSEvent
@@ -25,6 +28,8 @@ final class BluetoothInputRouter {
     private var residualX: CGFloat = 0
     private var residualY: CGFloat = 0
     private var lastDeviceID: String?
+    private var lastTrace: CFAbsoluteTime = 0
+    private var lastEntryTrace: CFAbsoluteTime = 0
 
     init(
         hid: BluetoothHIDController,
@@ -40,6 +45,7 @@ final class BluetoothInputRouter {
 
     func install() {
         guard monitor == nil else { return }
+        inputLog.notice("installing local monitor on \(Thread.isMainThread ? "main thread" : "background thread", privacy: .public)")
         let mask: NSEvent.EventTypeMask = [
             .keyDown, .keyUp, .flagsChanged,
             .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
@@ -48,7 +54,10 @@ final class BluetoothInputRouter {
             .scrollWheel,
         ]
         monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            guard let self else { return event }
+            guard let self else {
+                inputLog.error("monitor fired with a released router")
+                return event
+            }
             let box = UncheckedEvent(value: event)
             let consumed = MainActor.assumeIsolated { self.handle(box.value) == nil }
             return consumed ? nil : event
@@ -73,8 +82,28 @@ final class BluetoothInputRouter {
         if lastDeviceID == target { lastDeviceID = nil }
     }
 
+    /// Rate-limited trace so a busy pointer cannot flood the log. Explains why
+    /// an event was not turned into a report.
+    private func trace(_ message: String) {
+        #if DEBUG
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastTrace >= 1.0 else { return }
+        lastTrace = now
+        inputLog.debug("\(message, privacy: .public)")
+        #endif
+    }
+
     private func handle(_ event: NSEvent) -> NSEvent? {
+        // Proves whether the mirror window's events reach the app at all.
+        #if DEBUG
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - lastEntryTrace >= 1.0 {
+            lastEntryTrace = now
+            inputLog.debug("event type=\(event.type.rawValue, privacy: .public) window=\(event.window != nil, privacy: .public)")
+        }
+        #endif
         guard let deviceID = focusedDeviceID(), hid.isConnected(deviceID: deviceID) else {
+            trace("skipped \(event.type.rawValue): focused=\(focusedDeviceID() ?? "none")")
             return event
         }
         switch event.type {
@@ -86,7 +115,9 @@ final class BluetoothInputRouter {
             sendMouse(deviceID: deviceID, wheel: Int8(clamping: Int(event.scrollingDeltaY.rounded())))
             return nil
         case .mouseMoved, .leftMouseDragged, .otherMouseDragged:
-            guard isOverStage(event, deviceID: deviceID) || leftButtonDown || middleButtonDown else { return event }
+            let over = isOverStage(event, deviceID: deviceID)
+            trace("pointer over=\(over) window=\(event.window != nil) stage=\(stageRect(deviceID, in: event.window?.contentView?.bounds.size ?? .zero))")
+            guard over || leftButtonDown || middleButtonDown else { return event }
             lastDeviceID = deviceID
             sendPointerDelta(event, deviceID: deviceID)
             return nil

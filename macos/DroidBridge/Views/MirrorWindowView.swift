@@ -1,6 +1,9 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import os
+
+private let inputLog = Logger(subsystem: "com.jayanth.droidbridge", category: "input")
 
 struct MirrorWindowView: View {
     let deviceID: String
@@ -90,6 +93,7 @@ struct MirrorWindowView: View {
             }
         }
         .onChange(of: controlActiveState) { _, newValue in
+            inputLog.debug("control active state=\(String(describing: newValue), privacy: .public)")
             if newValue == .key {
                 model.focus(deviceID: deviceID)
             } else {
@@ -902,6 +906,7 @@ private struct MirrorWindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let probe = HoverProbe(frame: .zero)
         probe.onHover = { inside in
+            inputLog.notice("window hover=\(inside, privacy: .public)")
             DispatchQueue.main.async {
                 withAnimation(.easeOut(duration: 0.16)) {
                     isHovering = inside

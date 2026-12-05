@@ -188,6 +188,8 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
 @property (nonatomic, strong) NSMutableSet<NSString *> *directAttemptsInFlight;
 @property (nonatomic) uint8_t protocolMode;
 @property (nonatomic) uint8_t idleRate;
+/// Rate-limits the "report written" log so a busy pointer cannot flood it.
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *lastWriteLogTimes;
 @property (nonatomic) IOReturn lastClassOfDeviceResult;
 @property (nonatomic) BluetoothClassOfDevice lastClassOfDeviceLive;
 @end
@@ -207,6 +209,7 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
         _lastInputReports = [NSMutableDictionary dictionary];
         _pendingReports = [NSMutableDictionary dictionary];
         _lastWriteTimes = [NSMutableDictionary dictionary];
+        _lastWriteLogTimes = [NSMutableDictionary dictionary];
         _flushScheduled = [NSMutableSet set];
         _interruptWritesInFlight = [NSMutableSet set];
         _directAttemptsInFlight = [NSMutableSet set];
@@ -583,6 +586,8 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
     [self.interruptWritesInFlight addObject:key];
     IOReturn result = [channel writeAsync:(void *)packet.bytes length:(UInt16)packet.length refcon:refcon];
     if (result != kIOReturnSuccess) {
+        NSLog(@"DroidBridgeHID: interrupt write rejected address=%@ report=%u status=0x%08x",
+              key, reportID, result);
         [self.interruptWritesInFlight removeObject:key];
         CFBridgingRelease(refcon);
         return NO;
@@ -668,6 +673,10 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
     NSString *address = DBNormalizeAddress(channel.device.addressString ?: @"");
     IOBluetoothL2CAPChannel *control = self.controlChannels[address];
     IOBluetoothL2CAPChannel *interrupt = self.interruptChannels[address];
+    NSLog(@"DroidBridgeHID: channel closed psm=0x%04x address=%@ notified=%d control=%d interrupt=%d",
+          channel.PSM, address,
+          [self.notifiedAddresses containsObject:address],
+          control != nil, interrupt != nil);
     if (control == channel) [self.controlChannels removeObjectForKey:address];
     if (interrupt == channel) [self.interruptChannels removeObjectForKey:address];
     [self.interruptWritesInFlight removeObject:address];
@@ -700,6 +709,10 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
     NSString *address = DBNormalizeAddress(channel.device.addressString ?: @"");
     if (channel != self.controlChannels[address] || dataLength == 0) return;
     const uint8_t *bytes = dataPointer;
+    // The host drives the HIDP handshake (GET_REPORT, SET_PROTOCOL, SET_IDLE).
+    // Logging the header shows whether Android attached as a HID host at all.
+    NSLog(@"DroidBridgeHID: control data address=%@ len=%lu head=0x%02x",
+          address, (unsigned long)dataLength, bytes[0]);
     uint8_t transaction = bytes[0] & 0xF0;
     uint8_t parameter = bytes[0] & 0x0F;
     switch (transaction) {
@@ -778,6 +791,13 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
     [self.interruptWritesInFlight removeObject:address];
     if (error != kIOReturnSuccess) {
         NSLog(@"DroidBridgeHID: interrupt write failed address=%@ status=0x%08x", address, error);
+    } else {
+        NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+        NSTimeInterval lastLog = [self.lastWriteLogTimes[address] doubleValue];
+        if (now - lastLog >= 10.0) {
+            self.lastWriteLogTimes[address] = @(now);
+            NSLog(@"DroidBridgeHID: report written address=%@ psm=0x%04x", address, channel.PSM);
+        }
     }
     [self scheduleFlushForAddress:address];
 }

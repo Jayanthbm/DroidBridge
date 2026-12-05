@@ -427,6 +427,7 @@ final class AppModel {
             } else {
                 devices.append(device)
             }
+            adoptBluetoothBindingIfNeeded(for: peer.deviceID)
             selectedDeviceID = peer.deviceID
             if pairing?.sessionID == peer.sessionID {
                 pairing = nil
@@ -650,7 +651,28 @@ final class AppModel {
         }
     }
 
+    /// The phone's device ID comes from its TLS identity, and Android
+    /// regenerates that identity when its file is lost. The Bluetooth binding
+    /// is stored under the old ID, so the phone looks bonded while every HID
+    /// report is silently dropped. Adopt the live binding for the phone that is
+    /// connected now: one saved binding cannot belong to a second handset.
+    private func adoptBluetoothBindingIfNeeded(for deviceID: String) {
+        guard bluetoothHID.address(for: deviceID) == nil,
+              !bluetoothHID.isConnected(deviceID: deviceID)
+        else { return }
+        let live = bluetoothHID.connectedAddresses
+        guard live.count == 1, let address = live.first, bluetoothHID.bindings.count == 1 else { return }
+        guard bluetoothHID.rebind(address: address, to: deviceID) else { return }
+        update(deviceID) { device in
+            device.bluetooth = .connected
+            device.bluetoothAddress = address
+        }
+        bluetoothPairingStatus = .connected
+        staleBluetoothDeviceID = nil
+    }
+
     func focus(deviceID: String) {
+        adoptBluetoothBindingIfNeeded(for: deviceID)
         guard focusedDeviceID != deviceID else { return }
         inputRouter.release()
         focusedDeviceID = deviceID

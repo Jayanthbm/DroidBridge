@@ -34,6 +34,21 @@ object AndroidIdentityStore {
     private const val ALIAS = "identity"
     private const val FILE_NAME = "identity.p12"
 
+    private const val PREF_FILE = "droidbridge-identity"
+    private const val DEVICE_ID_KEY = "deviceId"
+
+    /// The Mac keys Bluetooth HID bindings by this ID. Deriving it from the
+    /// certificate tied the phone's identity to a file that can be
+    /// regenerated, which orphaned that binding. Seed it from the current
+    /// certificate so existing pairings keep their ID, then keep it stable.
+    fun deviceId(context: Context, fingerprint: String): String {
+        val prefs = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        prefs.getString(DEVICE_ID_KEY, null)?.let { return it }
+        val id = fingerprint.take(16)
+        prefs.edit().putString(DEVICE_ID_KEY, id).apply()
+        return id
+    }
+
     @Synchronized
     fun loadOrCreate(context: Context): AndroidIdentity {
         val file = File(context.filesDir, FILE_NAME)

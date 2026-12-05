@@ -332,7 +332,7 @@ class BridgeLink(
                     .replaceFirstChar { it.uppercase() }
                 send(
                     WireProtocol.hello(
-                        deviceId = ownFingerprint.take(16),
+                        deviceId = AndroidIdentityStore.deviceId(appContext, ownFingerprint),
                         name = "$manufacturer ${android.os.Build.MODEL}",
                         model = android.os.Build.MODEL,
                         fingerprint = ownFingerprint,

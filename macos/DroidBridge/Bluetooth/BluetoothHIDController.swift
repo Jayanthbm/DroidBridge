@@ -155,6 +155,21 @@ final class BluetoothHIDController {
         return connectedAddresses.contains(address)
     }
 
+    /// Android derives the phone's device ID from its TLS identity, which it
+    /// regenerates when that file is lost. The saved binding then belongs to an
+    /// ID the phone no longer announces, so the bond looks healthy while every
+    /// report is dropped. Move the live binding to the phone connected now.
+    @discardableResult
+    func rebind(address: String, to deviceID: String) -> Bool {
+        let normalized = address.uppercased()
+        guard bindings.values.contains(normalized) else { return false }
+        guard bindings[deviceID] == nil else { return false }
+        bindings = bindings.filter { $0.value != normalized }
+        bindings[deviceID] = normalized
+        defaults.set(bindings, forKey: bindingsKey)
+        return true
+    }
+
     /// True when the phone has an ACL link to this Mac. The HID service opens
     /// the two L2CAP channels over that link automatically.
     func isHostLinked(address: String) -> Bool {
