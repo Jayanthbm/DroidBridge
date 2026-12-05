@@ -45,6 +45,7 @@ struct WireHello: Codable, Sendable {
     var screenHeight: Int?
     var densityDpi: Int?
     var sdkInt: Int?
+    var bluetoothAddress: String?
 
     enum CodingKeys: String, CodingKey {
         case kind
@@ -62,6 +63,7 @@ struct WireHello: Codable, Sendable {
         case screenHeight
         case densityDpi
         case sdkInt
+        case bluetoothAddress
     }
 }
 

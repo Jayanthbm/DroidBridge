@@ -222,7 +222,7 @@ struct DeviceDetailView: View {
                                 onAutoSyncChange: { model.setAutoSync(deviceID: device.id, enabled: $0) },
                                 onAutoReconnectChange: { model.setAutoReconnect(deviceID: device.id, enabled: $0) },
                                 onKeepAwakeChange: { model.setKeepAwake(deviceID: device.id, enabled: $0) },
-                                onWindowFrameChange: { model.setWindowFrame(deviceID: device.id, enabled: $0) },
+                                onShortcutsChange: { model.setShortcuts(deviceID: device.id, enabled: $0) },
                                 onDone: {
                                     withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                                         showSettings = false
@@ -532,7 +532,7 @@ struct DeviceDetailView: View {
 
     private func statusHint(_ device: PhoneDevice) -> String {
         if model.staleBluetoothDeviceID == device.id {
-            return "Disconnect this Mac in Android Bluetooth settings, then connect again."
+            return "Check that Input device is on in Android Bluetooth settings, then tap this Mac."
         }
         if device.wiFi == .disconnected {
             return "Offline. The pairing is kept, so Reconnect works without a new code."
@@ -609,7 +609,7 @@ struct DeviceSettingsPanel: View {
     let onAutoSyncChange: @MainActor @Sendable (Bool) -> Void
     let onAutoReconnectChange: @MainActor @Sendable (Bool) -> Void
     let onKeepAwakeChange: @MainActor @Sendable (Bool) -> Void
-    let onWindowFrameChange: @MainActor @Sendable (Bool) -> Void
+    let onShortcutsChange: @MainActor @Sendable (Bool) -> Void
     let onDone: @MainActor @Sendable () -> Void
 
     var body: some View {
@@ -692,13 +692,13 @@ struct DeviceSettingsPanel: View {
                 divider
 
                 settingRow(
-                    title: "Window Frame",
-                    subtitle: "Draw the phone bezel; off shows a bare screen like scrcpy"
+                    title: "On-Screen Shortcuts",
+                    subtitle: "Show back, home and recents while pointing at the mirror"
                 ) {
                     toggle(
                         isOn: Binding(
-                            get: { device.settings.showWindowFrame },
-                            set: onWindowFrameChange
+                            get: { device.settings.showShortcuts },
+                            set: onShortcutsChange
                         )
                     )
                 }

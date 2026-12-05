@@ -155,9 +155,8 @@ final class BluetoothHIDController {
         return connectedAddresses.contains(address)
     }
 
-    /// The phone's HID profile can stay bonded to this Mac after the app
-    /// restarts, leaving an ACL link with no L2CAP channels. Reports written in
-    /// that state go nowhere, so the caller has to force a clean reconnect.
+    /// True when the phone has an ACL link to this Mac. The HID service opens
+    /// the two L2CAP channels over that link automatically.
     func isHostLinked(address: String) -> Bool {
         service.isHostConnected(toAddress: address)
     }

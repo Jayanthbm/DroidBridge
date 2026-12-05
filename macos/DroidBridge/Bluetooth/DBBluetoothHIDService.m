@@ -184,6 +184,8 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
 @property (nonatomic) BOOL previousDiscoverable;
 @property (nonatomic) BOOL changedDiscoverability;
 @property (nonatomic, strong, nullable) NSTimer *classOfDeviceTimer;
+@property (nonatomic, strong, nullable) NSTimer *directRetryTimer;
+@property (nonatomic, strong) NSMutableSet<NSString *> *directAttemptsInFlight;
 @property (nonatomic) uint8_t protocolMode;
 @property (nonatomic) uint8_t idleRate;
 @property (nonatomic) IOReturn lastClassOfDeviceResult;
@@ -207,6 +209,7 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
         _lastWriteTimes = [NSMutableDictionary dictionary];
         _flushScheduled = [NSMutableSet set];
         _interruptWritesInFlight = [NSMutableSet set];
+        _directAttemptsInFlight = [NSMutableSet set];
         _protocolMode = 1;
         _lastClassOfDeviceResult = kIOReturnInvalid;
         _lastClassOfDeviceLive = 0xFFFFFFFF;
@@ -216,6 +219,7 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
 
 - (void)dealloc {
     [_classOfDeviceTimer invalidate];
+    [_directRetryTimer invalidate];
 }
 
 - (NSString *)localDeviceName {
@@ -232,8 +236,38 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
 
 #pragma mark - Server lifetime
 
+- (BOOL)directReconnectEnabled {
+    // Bound phones are brought up by the Mac. The phone's HID host accepts the
+    // outgoing channels, and avoiding a local channel-open registration keeps
+    // the control PSM free for this outgoing connection.
+    return !self.pairingMode && self.allowedAddresses.count > 0;
+}
+
+- (BOOL)registerChannelNotificationsWithError:(NSError **)error {
+    if (self.channelNotifications.count > 0) return YES;
+    IOBluetoothUserNotification *notification = [IOBluetoothL2CAPChannel
+        registerForChannelOpenNotifications:self
+                                   selector:@selector(channelOpened:channel:)];
+    if (!notification) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"com.jayanth.droidbridge.hid"
+                                         code:3
+                                     userInfo:@{NSLocalizedDescriptionKey: @"macOS could not listen for the HID L2CAP channels."}];
+        }
+        return NO;
+    }
+    [self.channelNotifications addObject:notification];
+    return YES;
+}
+
+- (void)unregisterChannelNotifications {
+    for (IOBluetoothUserNotification *notification in self.channelNotifications) [notification unregister];
+    [self.channelNotifications removeAllObjects];
+}
+
 - (BOOL)publishServerWithError:(NSError **)error {
-    if (self.serviceRecord && self.channelNotifications.count == 2) return YES;
+    BOOL direct = [self directReconnectEnabled];
+    if (self.serviceRecord && (direct || self.channelNotifications.count == 2)) return YES;
     [self unpublishServer];
 
     NSDictionary *record = [self serviceDictionary];
@@ -247,30 +281,101 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
         return NO;
     }
 
-    // Use the same unfiltered registration the reference implementation
-    // relies on. The delegate then rejects any channel that is not one of the
-    // two HID PSMs, which avoids depending on PSM-filtered notification
-    // delivery that macOS has made unreliable.
-    IOBluetoothUserNotification *notification = [IOBluetoothL2CAPChannel
-        registerForChannelOpenNotifications:self
-                                   selector:@selector(channelOpened:channel:)];
-    if (!notification) {
+    if (!direct && ![self registerChannelNotificationsWithError:error]) {
         [self unpublishServer];
-        if (error) {
-            *error = [NSError errorWithDomain:@"com.jayanth.droidbridge.hid"
-                                         code:3
-                                     userInfo:@{NSLocalizedDescriptionKey: @"macOS could not listen for the HID L2CAP channels."}];
-        }
         return NO;
     }
-    [self.channelNotifications addObject:notification];
     [self installClassicPeerCallbacks];
 
     BluetoothSDPServiceRecordHandle handle = 0;
     [self.serviceRecord getServiceRecordHandle:&handle];
-    NSLog(@"DroidBridgeHID: published service handle=0x%08x psm=0x%04x/0x%04x",
-          (unsigned)handle, DBHIDControlPSM, DBHIDInterruptPSM);
+    NSLog(@"DroidBridgeHID: published service handle=0x%08x psm=0x%04x/0x%04x direct=%d",
+          (unsigned)handle, DBHIDControlPSM, DBHIDInterruptPSM, direct);
     return YES;
+}
+
+- (void)scheduleDirectRetry {
+    [self.directRetryTimer invalidate];
+    self.directRetryTimer = nil;
+    if (!self.active || ![self directReconnectEnabled]) return;
+    __weak typeof(self) weakSelf = self;
+    self.directRetryTimer = [NSTimer timerWithTimeInterval:3.0 repeats:YES block:^(__unused NSTimer *timer) {
+        [weakSelf retryDirectConnections];
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:self.directRetryTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)retryDirectConnections {
+    if (!self.active || self.pairingMode) return;
+    for (NSString *address in [self.allowedAddresses copy]) {
+        if (self.controlChannels[address] && self.interruptChannels[address]) continue;
+        [self attemptDirectConnectionToAddress:address];
+    }
+}
+
+- (void)finishDirectAttempt:(NSString *)address {
+    [self.directAttemptsInFlight removeObject:address];
+}
+
+- (void)attemptDirectConnectionToAddress:(NSString *)address {
+    NSString *normalized = DBNormalizeAddress(address);
+    if (self.controlChannels[normalized] && self.interruptChannels[normalized]) return;
+    if ([self.directAttemptsInFlight containsObject:normalized]) return;
+    IOBluetoothDevice *device = [IOBluetoothDevice deviceWithAddressString:DBIOBluetoothAddress(normalized)];
+    if (!device || !device.isPaired) {
+        NSLog(@"DroidBridgeHID: direct connect skipped for %@ paired=%d", normalized, device.isPaired);
+        return;
+    }
+    [self.directAttemptsInFlight addObject:normalized];
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf finishDirectAttempt:normalized];
+    });
+    if (!device.isConnected) {
+        IOReturn opened = [device openConnection];
+        NSLog(@"DroidBridgeHID: direct ACL open for %@ status=0x%08x", normalized, opened);
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !self.active) {
+            [weakSelf finishDirectAttempt:normalized];
+            return;
+        }
+        if (!self.controlChannels[normalized] && !device.isConnected) {
+            // Do not block the main thread in openL2CAPChannelSync for a phone
+            // that never brought the ACL link up. The retry timer will try again.
+            [self finishDirectAttempt:normalized];
+            return;
+        }
+        if (!self.controlChannels[normalized]) {
+            IOBluetoothL2CAPChannel *control = nil;
+            IOReturn controlResult = [device openL2CAPChannelSync:&control
+                                                          withPSM:DBHIDControlPSM
+                                                         delegate:self];
+            NSLog(@"DroidBridgeHID: direct control for %@ result=0x%08x returned=%@ adopted=%@",
+                  normalized, controlResult, control, self.controlChannels[normalized]);
+            // CoreBluetooth hands the outgoing channel to the swizzled callback
+            // before openL2CAPChannelSync returns, and the synchronous API can
+            // report an error even though that channel is connected. Prefer the
+            // adopted channel and continue to the interrupt channel.
+        }
+        if (!self.controlChannels[normalized]) {
+            [self finishDirectAttempt:normalized];
+            return;
+        }
+        if (!self.interruptChannels[normalized]) {
+            IOBluetoothL2CAPChannel *interrupt = nil;
+            IOReturn interruptResult = [device openL2CAPChannelSync:&interrupt
+                                                             withPSM:DBHIDInterruptPSM
+                                                            delegate:self];
+            NSLog(@"DroidBridgeHID: direct interrupt for %@ result=0x%08x returned=%@ adopted=%@",
+                  normalized, interruptResult, interrupt, self.interruptChannels[normalized]);
+        }
+        [self finishDirectAttempt:normalized];
+        [self notifyConnectionIfReady:normalized];
+    });
 }
 
 - (void)installClassicPeerCallbacks {
@@ -320,8 +425,7 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
 }
 
 - (void)unpublishServer {
-    for (IOBluetoothUserNotification *notification in self.channelNotifications) [notification unregister];
-    [self.channelNotifications removeAllObjects];
+    [self unregisterChannelNotifications];
     for (id peer in self.classicPeers) {
         [peer setConnectL2CAPCallback:nil];
         [peer setDisconnectL2CAPCallback:nil];
@@ -356,10 +460,12 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
     }
     self.protocolMode = 1;
     self.idleRate = 0;
+    _pairingMode = pairingMode;
 
     if (![self publishServerWithError:error]) return NO;
     self.active = YES;
     [self setPairingMode:pairingMode];
+    [self scheduleDirectRetry];
 
     [self.classOfDeviceTimer invalidate];
     __weak typeof(self) weakSelf = self;
@@ -375,6 +481,17 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
 
 - (void)setPairingMode:(BOOL)pairingMode {
     _pairingMode = pairingMode;
+    if (pairingMode) {
+        [self.directRetryTimer invalidate];
+        self.directRetryTimer = nil;
+        NSError *notificationError = nil;
+        if (![self registerChannelNotificationsWithError:&notificationError]) {
+            NSLog(@"DroidBridgeHID: pairing notification registration failed: %@", notificationError);
+        }
+    } else if (self.allowedAddresses.count > 0) {
+        [self unregisterChannelNotifications];
+        if (self.active) [self scheduleDirectRetry];
+    }
     if (pairingMode && !self.changedDiscoverability) {
         self.previousDiscoverable = IOBluetoothPreferenceGetDiscoverableState() != 0;
         IOBluetoothPreferenceSetDiscoverableState(1);
@@ -389,6 +506,9 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
 - (void)stop {
     self.active = NO;
     if (DBGlobalHIDService == self) DBGlobalHIDService = nil;
+    [self.directRetryTimer invalidate];
+    self.directRetryTimer = nil;
+    [self.directAttemptsInFlight removeAllObjects];
     [self setPairingMode:NO];
     [self.classOfDeviceTimer invalidate];
     self.classOfDeviceTimer = nil;
@@ -511,11 +631,11 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
               channel:(IOBluetoothL2CAPChannel *)channel {
     NSLog(@"DroidBridgeHID: channel notification psm=0x%04x incoming=%d", channel.PSM, channel.isIncoming);
     if (channel.PSM != DBHIDControlPSM && channel.PSM != DBHIDInterruptPSM) return;
-    if (!channel.isIncoming) return;
 
     NSString *address = DBNormalizeAddress(channel.device.addressString ?: @"");
     if (address.length == 0) return;
-    NSLog(@"DroidBridgeHID: incoming channel psm=0x%04x address=%@", channel.PSM, address);
+    NSLog(@"DroidBridgeHID: %@ channel psm=0x%04x address=%@",
+          channel.isIncoming ? @"incoming" : @"outgoing", channel.PSM, address);
 
     if (![self.allowedAddresses containsObject:address]) {
         if (!self.pairingMode) {
@@ -527,6 +647,9 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
         if (self.selectedDeviceHandler) self.selectedDeviceHandler(address);
     }
     [channel setDelegate:self];
+    if (channel.PSM == DBHIDControlPSM && !self.controlChannels[address]) self.controlChannels[address] = channel;
+    if (channel.PSM == DBHIDInterruptPSM && !self.interruptChannels[address]) self.interruptChannels[address] = channel;
+    [self notifyConnectionIfReady:address];
 }
 
 - (void)l2capChannelOpenComplete:(IOBluetoothL2CAPChannel *)channel status:(IOReturn)error {
@@ -536,8 +659,8 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
         return;
     }
     NSLog(@"DroidBridgeHID: channel open psm=0x%04x address=%@", channel.PSM, address);
-    if (channel.PSM == DBHIDControlPSM) self.controlChannels[address] = channel;
-    if (channel.PSM == DBHIDInterruptPSM) self.interruptChannels[address] = channel;
+    if (channel.PSM == DBHIDControlPSM && !self.controlChannels[address]) self.controlChannels[address] = channel;
+    if (channel.PSM == DBHIDInterruptPSM && !self.interruptChannels[address]) self.interruptChannels[address] = channel;
     [self notifyConnectionIfReady:address];
 }
 
@@ -726,7 +849,7 @@ static NSUInteger DBInputReportLength(uint8_t reportID) {
         @"0202 - HIDDeviceSubclass": DBUnsigned(1, 0xC0),
         @"0203 - HIDCountryCode": DBUnsigned(1, 0x00),
         @"0204 - HIDVirtualCable": DBBoolean(YES),
-        @"0205 - HIDReconnectInitiate": DBBoolean(NO),
+        @"0205 - HIDReconnectInitiate": DBBoolean(YES),
         @"0206 - HIDDescriptorList": @[
             @[DBUnsigned(1, 0x22), DBBinaryString(descriptor)]
         ],

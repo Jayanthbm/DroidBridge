@@ -296,6 +296,9 @@ class BridgeLink(
                 }
 
                 currentMac = hello
+                hello.bluetoothAddress?.let { address ->
+                    com.jayanth.droidbridge.BluetoothHidConnector.connect(appContext, address)
+                }
                 val trusted = trust.load()?.fingerprint == hello.fingerprint
                 val ownFingerprint = localFingerprint ?: error("Local identity unavailable")
                 val paired = trusted

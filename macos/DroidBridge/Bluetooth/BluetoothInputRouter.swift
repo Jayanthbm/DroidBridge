@@ -235,7 +235,12 @@ final class BluetoothInputRouter {
 
     private func isOverStage(_ event: NSEvent, deviceID: String) -> Bool {
         guard let window = event.window, let content = window.contentView else { return false }
-        let point = content.convert(event.locationInWindow, from: nil)
+        // Use the pointer's screen position rather than event.locationInWindow:
+        // synthetic events (and some trackpad deliveries) report a window point
+        // in a different coordinate space, which made every pointer event look
+        // like it was far outside the phone stage.
+        let windowPoint = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let point = content.convert(windowPoint, from: nil)
         let rect = stageRect(deviceID, in: content.bounds.size).insetBy(dx: -2, dy: -2)
         return !rect.isEmpty && rect.contains(point)
     }

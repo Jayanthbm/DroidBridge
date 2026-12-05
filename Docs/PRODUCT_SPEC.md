@@ -45,9 +45,10 @@ Reference preview: [macos-ui-preview.html](design/macos-ui-preview.html)
    - **Main Pane:** Selected phone details, status pills (`Wi-Fi TLS`, `BT Classic HID`), **Start Mirroring**, **Sync Clipboard**, **⚙️ Settings** (inline panel: Stream Quality, Audio On/Off, Auto-Sync Clipboard, Auto-Reconnect), and **Disconnect**.
    - **Reconnect / Error Banner:** Inline banner if Wi-Fi drops (`Reconnecting...`) or Bluetooth HID disconnects.
 4. **Floating Phone Mirroring Window (opens on Start Mirroring):**
-   - Phone-bezel window that **auto-rotates/resizes** between Portrait and Landscape.
-   - **Top Toolbar:** Input Focus indicator (`⌨️ Input: Active` vs `Click to focus` for multi-phone), Audio toggle, Clipboard Sync button, Stop/Close.
-   - **Bottom Nav Bar:** Back, Home, Recents (sent via Bluetooth HID shortcuts).
+   - Native macOS window chrome: red/yellow/grey traffic lights, a smoked-glass silver outer frame, and a thin phone bezel around the mirrored screen.
+   - **Top-Right Toolbar:** Grid button (phone Home) and sidebar button (toggle the on-screen shortcut strip).
+   - **Bottom Shortcut Strip:** Back, Home, Recents (sent via Bluetooth HID shortcuts); it fades in on hover.
+   - The window **auto-rotates/resizes** between Portrait and Landscape. The glass shell is hidden by default so just the screen floats; pointing at the top edge reveals the frame, traffic lights and toolbar.
 5. **Menu Bar Extra (Optional Quick Access):**
    - Lightweight menu bar icon to quickly open a phone's mirror window or trigger clipboard sync.
 

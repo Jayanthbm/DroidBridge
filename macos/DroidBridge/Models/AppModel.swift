@@ -55,8 +55,6 @@ struct DeviceSettings: Hashable, Codable {
     var autoSyncClipboard: Bool = true
     var autoReconnect: Bool = true
     var keepAwake: Bool = true
-    /// Draw the phone bezel and window border around the mirrored display.
-    var showWindowFrame: Bool = true
     /// Show the back / home / recents shortcut bar over the mirrored display.
     var showShortcuts: Bool = false
 }
@@ -163,8 +161,8 @@ final class AppModel {
     var isConfirmingPairing = false
     var networkError: String?
     var bluetoothPairingStatus: LinkState = .idle
-    /// Set when the phone still lists this Mac as a bonded HID device but this
-    /// process has no channels for it; input needs a fresh reconnect.
+    /// Set when a bonded Mac link exists but no HID channels have come up yet;
+    /// the UI points at the phone's Input device switch.
     var staleBluetoothDeviceID: String?
     var pendingMirrorOpenDeviceID: String?
 
@@ -263,14 +261,14 @@ final class AppModel {
                 guard let self else { return }
                 if !available {
                     self.bluetoothPairingStatus = .disconnected
-                    if let message { self.showToast(message, symbol: "keyboard.badge.exclamationmark") }
+                    if let message { self.showToast(message, symbol: "keyboard") }
                 }
             }
         }
         if !runsDemo {
             inputRouter.install()
-            // Keep the HID server published so a reconnect from the phone lands
-            // on a listening service even before a mirror session starts.
+            // Publish the HID record and let the Mac bring the bonded phone's
+            // keyboard link up immediately, before a mirror session starts.
             bluetoothHID.start()
             verifySavedBluetoothLinks()
         }
@@ -300,16 +298,19 @@ final class AppModel {
         } else {
             devices[index].bluetooth = .reconnecting
             inputRouter.release(deviceID: deviceID)
-            showToast("Bluetooth HID disconnected from \(name)", symbol: "keyboard.badge.exclamationmark")
+            showToast("Bluetooth HID disconnected from \(name)", symbol: "keyboard")
         }
     }
 
     private func handleHIDBinding(deviceID: String, address: String) {
         if let index = devices.firstIndex(where: { $0.id == deviceID }) {
             devices[index].bluetoothAddress = address
-            devices[index].bluetooth = .connected
+            // Bonding only proves the phone accepted the link key. The Mac now
+            // opens the HID control and interrupt channels; input is live once
+            // both are up.
+            devices[index].bluetooth = .reconnecting
             bluetoothPairingStatus = .connected
-            showToast("\(devices[index].name) bonded for keyboard & mouse", symbol: "checkmark.seal.fill")
+            showToast("\(devices[index].name) bonded. Starting the keyboard link.", symbol: "checkmark.seal.fill")
         } else {
             bluetoothPairingStatus = .connected
         }
@@ -595,12 +596,13 @@ final class AppModel {
         }
     }
 
-    /// Never acts on a single sample: a phone that is mid-reconnect has an ACL
-    /// link but no channels for a few seconds, and cutting it off there is worse
-    /// than leaving a stale link in place.
+    /// Reports a stale host link without tearing it down. A phone that is
+    /// mid-reconnect has an ACL link but no HID channels for several seconds;
+    /// closing that link races the very connection the user is waiting for.
+    /// The hint tells the user what to do and clears as soon as channels open.
     private func evaluateBluetoothLink(deviceID: String, address: String) {
         Task { @MainActor [weak self] in
-            for attempt in 0..<3 {
+            for attempt in 0..<4 {
                 if attempt > 0 { try? await Task.sleep(for: .seconds(3)) }
                 guard let self else { return }
                 if self.bluetoothHID.isConnected(deviceID: deviceID) {
@@ -610,12 +612,11 @@ final class AppModel {
                 guard self.bluetoothHID.isHostLinked(address: address) else { return }
             }
             guard let self else { return }
-            self.bluetoothHID.dropStaleLink(address: address)
             self.staleBluetoothDeviceID = deviceID
             let name = self.device(withID: deviceID)?.name ?? "the phone"
             self.showToast(
-                "\(name) still lists \(self.macBluetoothName) as connected. Disconnect it in Android Bluetooth settings, then connect again.",
-                symbol: "keyboard.badge.exclamationmark"
+                "\(name) has not opened the keyboard link yet. Check that Input device is on in Android Bluetooth settings, or tap \(self.macBluetoothName).",
+                symbol: "keyboard"
             )
         }
     }
@@ -670,7 +671,7 @@ final class AppModel {
 
     func sendNavigation(_ navigation: HIDNavigation, to deviceID: String) {
         guard bluetoothHID.isConnected(deviceID: deviceID) else {
-            showToast("Pair Bluetooth HID to use phone navigation", symbol: "keyboard.badge.exclamationmark")
+            showToast("Pair Bluetooth HID to use phone navigation", symbol: "keyboard")
             return
         }
         bluetoothHID.sendNavigation(navigation, to: deviceID)
@@ -691,14 +692,6 @@ final class AppModel {
 
     func setAutoReconnect(deviceID: String, enabled: Bool) {
         update(deviceID) { $0.settings.autoReconnect = enabled }
-    }
-
-    func setWindowFrame(deviceID: String, enabled: Bool) {
-        update(deviceID) { $0.settings.showWindowFrame = enabled }
-        showToast(
-            enabled ? "Phone frame shown around the mirror" : "Phone frame hidden for an edge-to-edge mirror",
-            symbol: enabled ? "rectangle.inset.filled" : "rectangle"
-        )
     }
 
     func setShortcuts(deviceID: String, enabled: Bool) {
@@ -797,7 +790,7 @@ final class AppModel {
 
     func simulateBluetoothDrop(deviceID: String) {
         update(deviceID) { $0.bluetooth = .reconnecting }
-        showToast("Simulated Bluetooth HID drop", symbol: "keyboard.badge.exclamationmark")
+        showToast("Simulated Bluetooth HID drop", symbol: "keyboard")
     }
 
     func reconnect(deviceID: String) {

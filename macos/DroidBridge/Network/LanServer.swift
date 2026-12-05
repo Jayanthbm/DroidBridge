@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import IOBluetooth
 import Security
 import Darwin
 import os
@@ -341,7 +342,8 @@ final class LanServer {
             fingerprint: identity.fingerprint,
             paired: paired,
             battery: nil,
-            osVersion: "macOS \(os.majorVersion).\(os.minorVersion)"
+            osVersion: "macOS \(os.majorVersion).\(os.minorVersion)",
+            bluetoothAddress: IOBluetoothHostController.default()?.addressAsString()
         )
         let data = try WireCodec.frame(type: .hello, message: hello)
         send(data, to: session)

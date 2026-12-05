@@ -9,11 +9,13 @@ struct MirrorWindowView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var isDropTargeted = false
+    @State private var isHovering = false
+    /// The glass shell starts hidden and appears only while the pointer is at
+    /// the top of the mirror.
+    @State private var isChromeVisible = false
 
     private var device: PhoneDevice? { model.device(withID: deviceID) }
     private var stream: MirrorStream { model.mirrorStream(for: deviceID) }
-    private var isFocused: Bool { controlActiveState == .key && model.focusedDeviceID == deviceID }
-    private var isFramed: Bool { device?.settings.showWindowFrame ?? true }
     private var showsShortcuts: Bool { device?.settings.showShortcuts ?? false }
 
     /// The phone's own panel shape, so the window is the right size before video arrives.
@@ -22,53 +24,61 @@ struct MirrorWindowView: View {
     /// Window height derived from the real panel: physical inches × a Mac-friendly scale.
     private var displayHeight: CGFloat { model.displayHeight(for: deviceID) }
 
-    var body: some View {
-        ZStack {
-            Color.black
+    /// The window keeps the framed aspect at all times; the glass fades in
+    /// around the screen instead of resizing, so the phone never moves when
+    /// the chrome is revealed.
+    private var windowAspect: CGFloat {
+        let width = displayHeight * displayAspect + 2 * (MirrorFrame.sideGap + MirrorFrame.bezel)
+        let height = displayHeight + MirrorFrame.frameHeight
+        return width / height
+    }
 
-            if let device {
-                stage(device)
-                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                    var accepted = false
-                    for provider in providers {
-                        guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { continue }
-                        accepted = true
-                        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                            let url: URL?
-                            if let data = item as? Data {
-                                url = URL(dataRepresentation: data, relativeTo: nil)
-                            } else if let itemURL = item as? URL {
-                                url = itemURL
-                            } else {
-                                url = nil
-                            }
-                            guard let url else { return }
-                            Task { @MainActor in
-                                model.sendFile(deviceID: deviceID, url: url)
-                            }
-                        }
-                    }
-                    return accepted
+    private var preferredWindowHeight: CGFloat { displayHeight + MirrorFrame.frameHeight }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let layout = MirrorFrameLayout(size: proxy.size, framed: true)
+
+            ZStack {
+                windowFrameBackground(layout)
+                    .opacity(isChromeVisible ? 1 : 0)
+
+                if let device {
+                    screenStage(device, layout: layout)
+                } else {
+                    mirroringEnded
                 }
-                .overlay {
-                    if isDropTargeted {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(
-                                AppTheme.accent,
-                                style: StrokeStyle(lineWidth: 2, dash: [7, 5])
-                            )
-                            .padding(8)
-                            .allowsHitTesting(false)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: layout.outerRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: layout.outerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.62), .white.opacity(0.06)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1.2
+                    )
+                    .opacity(isChromeVisible ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .animation(.easeOut(duration: 0.18), value: isChromeVisible)
+            .background {
+                MirrorWindowChrome(
+                    aspect: windowAspect,
+                    preferredHeight: preferredWindowHeight,
+                    isHovering: $isHovering,
+                    isChromeVisible: $isChromeVisible,
+                    shortcutsOn: showsShortcuts,
+                    onHome: { model.sendNavigation(.home, to: deviceID) },
+                    onToggleShortcuts: {
+                        model.setShortcuts(deviceID: deviceID, enabled: !showsShortcuts)
                     }
-                }
-            } else {
-                ContentUnavailableView(
-                    "Mirroring Ended",
-                    systemImage: "iphone.slash",
-                    description: Text("This phone is no longer connected.")
                 )
             }
         }
+        .ignoresSafeArea()
         .frame(minWidth: 300, minHeight: 480)
         .onAppear {
             model.focus(deviceID: deviceID)
@@ -86,7 +96,6 @@ struct MirrorWindowView: View {
                 model.clearFocus(deviceID: deviceID)
             }
         }
-        .background(WindowAspectView(aspect: displayAspect, preferredHeight: displayHeight))
         .onDisappear {
             // Closing the window means "stop mirroring". A window closed because
             // the phone stopped (or the session dropped) must not send a stop.
@@ -98,17 +107,143 @@ struct MirrorWindowView: View {
 
     // MARK: Stage
 
-    /// The window is just the phone, scrcpy style, with a single toggle on the
-    /// trailing edge that reveals the navigation and session shortcuts.
+    /// The mirror window is a phone screen inside a smoked-glass window frame.
+    /// The frame and bezel are drawn here; the phone itself stays a bare screen.
+    private func screenStage(_ device: PhoneDevice, layout: MirrorFrameLayout) -> some View {
+        let screen = stage(device)
+            .clipShape(RoundedRectangle(cornerRadius: layout.screenRadius, style: .continuous))
+            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                var accepted = false
+                for provider in providers {
+                    guard provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { continue }
+                    accepted = true
+                    provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                        let url: URL?
+                        if let data = item as? Data {
+                            url = URL(dataRepresentation: data, relativeTo: nil)
+                        } else if let itemURL = item as? URL {
+                            url = itemURL
+                        } else {
+                            url = nil
+                        }
+                        guard let url else { return }
+                        Task { @MainActor in
+                            model.sendFile(deviceID: deviceID, url: url)
+                        }
+                    }
+                }
+                return accepted
+            }
+            .overlay {
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: max(layout.screenRadius - 7, 10), style: .continuous)
+                        .strokeBorder(
+                            AppTheme.accent,
+                            style: StrokeStyle(lineWidth: 2, dash: [7, 5])
+                        )
+                        .padding(8)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: layout.screenRadius, style: .continuous)
+                    .strokeBorder(.white.opacity(isChromeVisible ? 0.12 : 0.26), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .shadow(
+                color: .black.opacity(isChromeVisible ? 0 : 0.35),
+                radius: isChromeVisible ? 0 : 10,
+                x: 0,
+                y: isChromeVisible ? 0 : 5
+            )
+
+        return screen
+            .padding(layout.bezel)
+            .background {
+                screenBezel(layout)
+                    .opacity(isChromeVisible ? 1 : 0)
+            }
+            .padding(.horizontal, layout.sideGap)
+            .padding(.top, layout.topBar + layout.topGap)
+            .padding(.bottom, layout.bottomGap)
+    }
+
+    /// Smoked-glass window shell that hosts the traffic lights and the toolbar.
+    private func windowFrameBackground(_ layout: MirrorFrameLayout) -> some View {
+        RoundedRectangle(cornerRadius: layout.outerRadius, style: .continuous)
+            .fill(
+                LinearGradient(
+                    stops: [
+                        .init(color: Color(red: 0.73, green: 0.72, blue: 0.69), location: 0.0),
+                        .init(color: Color(red: 0.66, green: 0.65, blue: 0.63), location: 0.24),
+                        .init(color: Color(red: 0.58, green: 0.57, blue: 0.57), location: 0.52),
+                        .init(color: Color(red: 0.50, green: 0.49, blue: 0.51), location: 0.78),
+                        .init(color: Color(red: 0.42, green: 0.42, blue: 0.44), location: 1.0)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: layout.outerRadius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [.white.opacity(0.28), .clear, .black.opacity(0.14)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .blendMode(.softLight)
+            }
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [.black.opacity(0.62), .black.opacity(0.40), .black.opacity(0.10)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: layout.topBar + 26)
+            }
+            .overlay(alignment: .top) {
+                // Keep the native titlebar strip a shade darker than the silver
+                // rim so the traffic lights and toolbar glyphs stay legible.
+                Color.black.opacity(0.16)
+                    .frame(height: layout.topBar)
+            }
+    }
+
+    /// The thin dark band between the glass shell and the phone screen.
+    private func screenBezel(_ layout: MirrorFrameLayout) -> some View {
+        RoundedRectangle(cornerRadius: layout.screenRadius + layout.bezel, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.17, green: 0.17, blue: 0.18),
+                        Color(red: 0.04, green: 0.04, blue: 0.05)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: layout.screenRadius + layout.bezel, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.26), .white.opacity(0.06)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
+            }
+    }
+
     private func stage(_ device: PhoneDevice) -> some View {
         PhoneBezelView(
             device: device,
-            focused: isFocused,
             stream: stream,
             mock: model.isDemoMode,
-            framed: isFramed
+            framed: false
         )
-        .aspectRatio(displayAspect, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
             // A dropped link must not look like a live picture of the phone.
@@ -118,15 +253,23 @@ struct MirrorWindowView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if showsShortcuts {
+            if showsShortcuts && isHovering {
                 shortcutBar(device)
                     .padding(.bottom, 18)
                     .transition(.opacity.combined(with: .offset(y: 6)))
             }
         }
-        .overlay(alignment: .trailing) {
-            shortcutsToggle(device)
-                .padding(.trailing, 10)
+    }
+
+    private var mirroringEnded: some View {
+        ZStack {
+            Color.black
+            ContentUnavailableView(
+                "Mirroring Ended",
+                systemImage: "iphone.slash",
+                description: Text("This phone is no longer connected.")
+            )
+            .foregroundStyle(.white)
         }
     }
 
@@ -157,26 +300,6 @@ struct MirrorWindowView: View {
 
     // MARK: Shortcuts
 
-    private func shortcutsToggle(_ device: PhoneDevice) -> some View {
-        Button {
-            withAnimation(.easeOut(duration: 0.18)) {
-                model.setShortcuts(deviceID: deviceID, enabled: !device.settings.showShortcuts)
-            }
-        } label: {
-            Image(systemName: device.settings.showShortcuts
-                  ? "chevron.backward.circle.fill"
-                  : "chevron.backward.circle")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(device.settings.showShortcuts ? AppTheme.accent : .secondary)
-                .frame(width: 26, height: 40)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular, in: .rect(cornerRadius: 13))
-        .help(device.settings.showShortcuts
-              ? "Hide the back, home and recents shortcuts"
-              : "Show the back, home and recents shortcuts")
-    }
-
     private func shortcutBar(_ device: PhoneDevice) -> some View {
         HStack(spacing: 4) {
             navButton(.back, title: "Back", symbol: "chevron.backward")
@@ -205,7 +328,8 @@ struct MirrorWindowView: View {
             }
         }
         .padding(6)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.regular.tint(.black.opacity(0.38)), in: .capsule)
+        .shadow(color: .black.opacity(0.28), radius: 16, y: 7)
     }
 
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -223,7 +347,7 @@ struct MirrorWindowView: View {
             model.sendNavigation(navigation, to: deviceID)
         } label: {
             Label(title, systemImage: symbol)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 11.5, weight: .medium))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
         }
@@ -235,11 +359,65 @@ struct MirrorWindowView: View {
     }
 }
 
+// MARK: - Window frame metrics
+
+private enum MirrorFrame {
+    /// Outer smoked-glass frame corner.
+    static let outerRadius: CGFloat = 26
+    /// Dark band between the glass and the phone screen.
+    static let bezel: CGFloat = 4
+    /// Glass visible to the left and right of the phone.
+    static let sideGap: CGFloat = 9
+    /// Glass visible underneath the phone.
+    static let bottomGap: CGFloat = 9
+    /// Titlebar strip that hosts the traffic lights and toolbar.
+    static let topBar: CGFloat = 30
+    /// Breathing room between the titlebar and the bezel.
+    static let topGap: CGFloat = 0
+
+    static var frameHeight: CGFloat { topBar + topGap + 2 * bezel + bottomGap }
+}
+
+private struct MirrorFrameLayout {
+    let framed: Bool
+    let outerRadius: CGFloat
+    let screenRadius: CGFloat
+    let bezel: CGFloat
+    let sideGap: CGFloat
+    let bottomGap: CGFloat
+    let topBar: CGFloat
+    let topGap: CGFloat
+
+    init(size: CGSize, framed: Bool) {
+        self.framed = framed
+        guard framed else {
+            let radius = min(64, max(24, size.width * 0.14))
+            outerRadius = radius
+            screenRadius = radius
+            bezel = 0
+            sideGap = 0
+            bottomGap = 0
+            topBar = 0
+            topGap = 0
+            return
+        }
+
+        bezel = MirrorFrame.bezel
+        sideGap = MirrorFrame.sideGap
+        bottomGap = MirrorFrame.bottomGap
+        topBar = MirrorFrame.topBar
+        topGap = MirrorFrame.topGap
+        outerRadius = MirrorFrame.outerRadius
+
+        let screenWidth = max(size.width - 2 * (sideGap + bezel), 0)
+        screenRadius = min(60, max(28, screenWidth * 0.124))
+    }
+}
+
 // MARK: - Phone bezel
 
 struct PhoneBezelView: View {
     let device: PhoneDevice
-    let focused: Bool
     let stream: MirrorStream
     let mock: Bool
     var framed: Bool = true
@@ -263,7 +441,7 @@ struct PhoneBezelView: View {
     ]
 
     private var outerRadius: CGFloat { framed ? 42 : 14 }
-    private var screenRadius: CGFloat { framed ? 36 : 10 }
+    private var screenRadius: CGFloat { framed ? 36 : 0 }
     private var bezelInset: CGFloat { framed ? 7 : 0 }
 
     var body: some View {
@@ -290,20 +468,6 @@ struct PhoneBezelView: View {
             screen
                 .padding(bezelInset)
                 .clipShape(RoundedRectangle(cornerRadius: screenRadius, style: .continuous))
-
-            // The focus hint appears only when Bluetooth input can actually be routed.
-            if device.bluetooth == .connected && !focused {
-                RoundedRectangle(cornerRadius: screenRadius, style: .continuous)
-                    .fill(.black.opacity(0.22))
-                    .padding(bezelInset)
-                    .overlay {
-                        Text("Click to focus")
-                            .font(.system(size: 11, weight: .semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .glassEffect(.regular, in: .capsule)
-                    }
-            }
 
         }
     }
@@ -476,45 +640,407 @@ struct PhoneBezelView: View {
     }
 }
 
-// MARK: - Window aspect
+// MARK: - Window chrome
 
-private struct WindowAspectView: NSViewRepresentable {
+private struct MirrorWindowChrome: NSViewRepresentable {
     let aspect: CGFloat
-    /// Height taken from the phone's real panel size, before the visible screen caps it.
+    /// Height taken from the phone's real panel, plus the frame when it is shown.
     let preferredHeight: CGFloat
+    /// Driven by the AppKit probe so the shortcut bar also appears over the video layer.
+    @Binding var isHovering: Bool
+    @Binding var isChromeVisible: Bool
+    let shortcutsOn: Bool
+    let onHome: () -> Void
+    let onToggleShortcuts: () -> Void
 
-    final class Coordinator {
+    private static let toolbarIdentifier = "DroidBridge.MirrorToolbar"
+    /// How far down from the top edge the pointer has to be to reveal the chrome.
+    private static let topRevealHeight: CGFloat = 86
+
+    final class Coordinator: @unchecked Sendable {
         var lastAspect: CGFloat = 0
         var lastHeight: CGFloat = 0
+        var didStyle = false
+        var didPlace = false
+        var styledWindow: NSWindow?
+        var placedWindow: NSWindow?
+        var toolbarController: NSTitlebarAccessoryViewController?
+        var toolbarHost: NSHostingView<MirrorToolbarIcons>?
+        var toolbarWindow: NSWindow?
+        var toolbarLaidOut = false
+        var isInstalling = false
+        var lastChromeVisible: Bool?
+        var topHoverTimer: Timer?
+        var lastTopHover = false
+
+        deinit {
+            topHoverTimer?.invalidate()
+        }
+    }
+
+    /// A transparent probe that tells the window when the pointer arrives so the
+    /// shortcut bar can stay out of the picture until it is needed.
+    final class HoverProbe: NSView, @unchecked Sendable {
+        var onHover: ((Bool) -> Void)?
+        var onWindow: (() -> Void)?
+        var didStartInstall = false
+        private var trackingAreaRef: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingAreaRef = area
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            onWindow?()
+        }
+
+        override func mouseEntered(with event: NSEvent) { onHover?(true) }
+        override func mouseExited(with event: NSEvent) { onHover?(false) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSView {
-        NSView(frame: .zero)
+        let probe = HoverProbe(frame: .zero)
+        probe.onHover = { inside in
+            DispatchQueue.main.async {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    isHovering = inside
+                }
+            }
+        }
+        // titlebar accessories have to be installed from a view that is already
+        // attached to the window; viewDidMoveToWindow is the reliable moment.
+        probe.onWindow = { [weak probe] in
+            guard let probe, !probe.didStartInstall else { return }
+            probe.didStartInstall = true
+            context.coordinator.isInstalling = true
+            installChrome(for: probe, coordinator: context.coordinator, attempt: 0)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak probe] in
+            guard let probe, !probe.didStartInstall else { return }
+            probe.didStartInstall = true
+            context.coordinator.isInstalling = true
+            installChrome(for: probe, coordinator: context.coordinator, attempt: 0)
+        }
+        startTopHoverTracking(probe: probe, coordinator: context.coordinator)
+        return probe
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        guard aspect > 0 else { return }
-        guard abs(context.coordinator.lastAspect - aspect) > 0.001
-            || abs(context.coordinator.lastHeight - preferredHeight) > 0.5 else { return }
-        context.coordinator.lastAspect = aspect
-        context.coordinator.lastHeight = preferredHeight
         DispatchQueue.main.async {
             guard let window = nsView.window else { return }
-            window.contentAspectRatio = NSSize(width: aspect, height: 1)
-            let available = (window.screen?.visibleFrame.height ?? 860) - 60
-            var height = min(max(preferredHeight, 480), available)
-            var width = height * aspect
-            if width < 300 {
-                width = 300
-                height = width / aspect
+            style(window, coordinator: context.coordinator)
+            if context.coordinator.isInstalling {
+                if let host = context.coordinator.toolbarHost {
+                    setToolbarVisibility(host)
+                }
+                setControls(window, coordinator: context.coordinator)
+                return
             }
-            if width > 1200 {
-                width = 1200
-                height = width / aspect
-            }
-            window.setContentSize(NSSize(width: width, height: height))
+            let toolbarChanged = updateToolbar(window, coordinator: context.coordinator)
+            setControls(window, coordinator: context.coordinator)
+            // Keep the zoom control greyed out: the phone panel should keep its
+            // aspect and the window is resized from its edges instead.
+            window.standardWindowButton(.zoomButton)?.isEnabled = false
+
+            guard aspect > 0 else { return }
+            let needsSize = abs(context.coordinator.lastAspect - aspect) > 0.001
+                || abs(context.coordinator.lastHeight - preferredHeight) > 0.5
+            guard needsSize || toolbarChanged
+                || !context.coordinator.didPlace
+                || context.coordinator.placedWindow !== window else { return }
+            applyWindowSize(window, coordinator: context.coordinator)
         }
+    }
+
+    /// Applies the phone's aspect-constrained content size. Installing the
+    /// titlebar accessory grows the window frame, so the content has to be
+    /// re-fitted afterwards or its bottom edge is clipped behind the bar.
+    private func applyWindowSize(_ window: NSWindow, coordinator: Coordinator) {
+        guard aspect > 0 else { return }
+        coordinator.lastAspect = aspect
+        coordinator.lastHeight = preferredHeight
+
+        window.contentAspectRatio = NSSize(width: aspect, height: 1)
+        let available = (window.screen?.visibleFrame.height ?? 860) - 60
+        var height = min(max(preferredHeight, 480), available)
+        var width = height * aspect
+        if width < 300 {
+            width = 300
+            height = width / aspect
+        }
+        if width > 1200 {
+            width = 1200
+            height = width / aspect
+        }
+        window.setContentSize(NSSize(width: width, height: height))
+        if !coordinator.didPlace || coordinator.placedWindow !== window {
+            coordinator.didPlace = true
+            coordinator.placedWindow = window
+            placeOnScreen(window)
+        }
+        // The window shadow samples the content's alpha channel, so the
+        // rounded frame needs a fresh pass whenever its shape changes.
+        window.invalidateShadow()
+    }
+
+    /// SwiftUI can attach the probe before the window has finished settling,
+    /// and a titlebar accessory added too early can be dropped by AppKit. Keep
+    /// re-asserting it for a few seconds so the controls survive window setup.
+    private func installChrome(for probe: HoverProbe, coordinator: Coordinator, attempt: Int) {
+        if let window = probe.window {
+            style(window, coordinator: coordinator)
+            let toolbarChanged = updateToolbar(window, coordinator: coordinator)
+            setControls(window, coordinator: coordinator)
+            if toolbarChanged {
+                applyWindowSize(window, coordinator: coordinator)
+                // AppKit grows the frame once the accessory is laid out; refit the
+                // content a beat later so the bottom of the screen is not clipped.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak window] in
+                    guard let window else { return }
+                    applyWindowSize(window, coordinator: coordinator)
+                }
+            } else {
+                coordinator.isInstalling = false
+                return
+            }
+        }
+        guard attempt < 12 else {
+            coordinator.isInstalling = false
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak probe] in
+            guard let probe else {
+                coordinator.isInstalling = false
+                return
+            }
+            installChrome(for: probe, coordinator: coordinator, attempt: attempt + 1)
+        }
+    }
+
+    /// Place the first mirror window on the primary display so it is always
+    /// reachable; afterwards the user is free to drag it anywhere.
+    private func placeOnScreen(_ window: NSWindow) {
+        let screen = NSScreen.screens.first(where: { $0.frame.origin == .zero })
+            ?? NSScreen.main
+            ?? window.screen
+        guard let screen else { return }
+        let visible = screen.visibleFrame
+        let frame = window.frame
+        let origin = NSPoint(
+            x: visible.midX - frame.width / 2,
+            y: visible.midY - frame.height / 2
+        )
+        window.setFrameOrigin(origin)
+    }
+
+    private func style(_ window: NSWindow, coordinator: Coordinator) {
+        if coordinator.didStyle, coordinator.styledWindow === window {
+            return
+        }
+        coordinator.didStyle = true
+        coordinator.styledWindow = window
+        window.styleMask.insert(.fullSizeContentView)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.acceptsMouseMovedEvents = true
+        window.hasShadow = isChromeVisible
+        window.isMovableByWindowBackground = false
+
+        setControls(window, coordinator: coordinator)
+        window.invalidateShadow()
+    }
+
+    /// The traffic lights belong to the glass chrome, so they come and go with
+    /// it and leave the bare floating screen untouched.
+    private func setControls(_ window: NSWindow, coordinator: Coordinator) {
+        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { window.standardWindowButton($0) }
+        for button in buttons {
+            button.isHidden = !isChromeVisible
+            button.alphaValue = isChromeVisible ? 1 : 0
+        }
+        window.hasShadow = isChromeVisible
+        if let zoom = window.standardWindowButton(.zoomButton) {
+            zoom.isEnabled = false
+            zoom.toolTip = "Zoom is unavailable while mirroring"
+        }
+        guard coordinator.lastChromeVisible != isChromeVisible else { return }
+        coordinator.lastChromeVisible = isChromeVisible
+        // The window shadow samples the content alpha; refresh it after the
+        // frame has faded so it hugs the screen instead of the empty shell.
+        window.invalidateShadow()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak window] in
+            window?.invalidateShadow()
+        }
+    }
+
+    /// The toolbar lives in the titlebar permanently, but its glyphs only show
+    /// while the chrome is revealed.
+    private func setToolbarVisibility(_ host: NSHostingView<MirrorToolbarIcons>) {
+        host.isHidden = !isChromeVisible
+        host.alphaValue = isChromeVisible ? 1 : 0
+    }
+
+    /// Poll the pointer while the mirror is on screen. A tracking area would
+    /// miss the native titlebar strip, so the window's top edge is checked in
+    /// window coordinates instead; this also keeps the controls reachable when
+    /// the pointer moves up from the phone screen.
+    private func startTopHoverTracking(probe: HoverProbe, coordinator: Coordinator) {
+        guard coordinator.topHoverTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.08, repeats: true) { [weak probe, weak coordinator] _ in
+            MainActor.assumeIsolated {
+                guard let probe, let coordinator,
+                      let window = probe.window, window.isVisible else { return }
+                let point = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+                let inside = point.x >= 0
+                    && point.x <= window.frame.width
+                    && point.y >= window.frame.height - Self.topRevealHeight
+                guard inside != coordinator.lastTopHover else { return }
+                coordinator.lastTopHover = inside
+                withAnimation(.easeOut(duration: 0.18)) {
+                    isChromeVisible = inside
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        coordinator.topHoverTimer = timer
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.topHoverTimer?.invalidate()
+        coordinator.topHoverTimer = nil
+    }
+
+    /// AppKit owns the titlebar strip, so the controls have to live there to stay
+    /// clickable. Re-install them whenever the hosting view is rebuilt.
+    /// A controller can sit in the window's accessory list before the titlebar
+    /// has laid it out; adding it that early leaves an empty strip. AppKit grows
+    /// the window by the accessory height only once the install really takes.
+    private func toolbarIsLaidOut(_ window: NSWindow, coordinator: Coordinator) -> Bool {
+        guard let controller = coordinator.toolbarController,
+              coordinator.toolbarWindow === window,
+              window.titlebarAccessoryViewControllers.contains(where: { $0 === controller }) else {
+            return false
+        }
+        if !coordinator.toolbarLaidOut {
+            // AppKit grows the frame a moment after the accessory is attached,
+            // so the first check can still see the old height. Keep retrying
+            // until the window has really made room for the titlebar strip.
+            coordinator.toolbarLaidOut = window.frame.height >= preferredHeight - 4
+        }
+        return coordinator.toolbarLaidOut
+    }
+
+    @discardableResult
+    private func updateToolbar(_ window: NSWindow, coordinator: Coordinator) -> Bool {
+        let icons = MirrorToolbarIcons(
+            shortcutsOn: shortcutsOn,
+            onHome: onHome,
+            onToggleShortcuts: onToggleShortcuts
+        )
+
+        if let controller = coordinator.toolbarController,
+           toolbarIsLaidOut(window, coordinator: coordinator),
+           let host = controller.view as? NSHostingView<MirrorToolbarIcons> {
+            host.rootView = icons
+            setToolbarVisibility(host)
+            return false
+        }
+
+        removeToolbar(coordinator: coordinator)
+        let stale = window.titlebarAccessoryViewControllers.filter {
+            $0.view.identifier?.rawValue == Self.toolbarIdentifier
+        }
+        for controller in stale {
+            if let index = window.titlebarAccessoryViewControllers.firstIndex(where: { $0 === controller }) {
+                window.removeTitlebarAccessoryViewController(at: index)
+            }
+        }
+
+        let controller = NSTitlebarAccessoryViewController()
+        let host = NSHostingView(rootView: icons)
+        host.identifier = NSUserInterfaceItemIdentifier(Self.toolbarIdentifier)
+        host.frame = NSRect(x: 0, y: 0, width: 90, height: 28)
+        // Titlebar accessories only composite their SwiftUI content when the
+        // hosted view is layer-backed.
+        host.wantsLayer = true
+        // A fully transparent host can be skipped by the titlebar compositor;
+        // an imperceptible tint keeps the controls on top of the titlebar.
+        host.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.01).cgColor
+        controller.view = host
+        controller.layoutAttribute = .trailing
+        controller.fullScreenMinHeight = 0
+        let heightBefore = window.frame.height
+        window.addTitlebarAccessoryViewController(controller)
+        coordinator.toolbarLaidOut = window.frame.height - heightBefore >= 20
+        setToolbarVisibility(host)
+        coordinator.toolbarController = controller
+        coordinator.toolbarHost = host
+        coordinator.toolbarWindow = window
+        return true
+    }
+
+    private func removeToolbar(coordinator: Coordinator) {
+        if let controller = coordinator.toolbarController,
+           let window = coordinator.toolbarWindow ?? controller.view.window,
+           let index = window.titlebarAccessoryViewControllers.firstIndex(where: { $0 === controller }) {
+            window.removeTitlebarAccessoryViewController(at: index)
+        }
+        coordinator.toolbarController = nil
+        coordinator.toolbarHost = nil
+        coordinator.toolbarWindow = nil
+        coordinator.toolbarLaidOut = false
+    }
+}
+
+// MARK: - Titlebar toolbar
+
+
+private struct MirrorToolbarIcons: View {
+    let shortcutsOn: Bool
+    let onHome: () -> Void
+    let onToggleShortcuts: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Button(action: onHome) {
+                Image(systemName: "circle.grid.3x3.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .help("Go to the phone home screen")
+
+            Button(action: onToggleShortcuts) {
+                Image(systemName: "sidebar.right")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(shortcutsOn ? Color.accentColor : .white.opacity(0.92))
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .help(shortcutsOn ? "Hide on-screen shortcuts" : "Show on-screen shortcuts")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white.opacity(0.94))
+        .shadow(color: .black.opacity(0.30), radius: 1, y: 0.5)
+        .padding(.trailing, 10)
+        .frame(width: 90, height: 28, alignment: .trailing)
+        .background(Color.clear)
     }
 }

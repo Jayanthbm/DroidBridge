@@ -497,9 +497,15 @@ private fun BluetoothKeyboardCard(
             color = colors.outlineVariant.copy(alpha = 0.4f),
         )
 
-        StepRow(number = "1", text = "Open Bluetooth settings on this phone.")
+        StepRow(
+            number = "1",
+            text = "Keep this phone and your Mac nearby. The keyboard link starts automatically.",
+        )
         Spacer(Modifier.height(9.dp))
-        StepRow(number = "2", text = "Tap \u201C$macName\u201D under Paired devices.")
+        StepRow(
+            number = "2",
+            text = "If it does not start, open Bluetooth settings and tap \u201C$macName\u201D. Turn on \u201CInput device\u201D if your phone shows it.",
+        )
 
         Spacer(Modifier.height(14.dp))
 

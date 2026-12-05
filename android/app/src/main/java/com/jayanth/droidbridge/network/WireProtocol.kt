@@ -15,6 +15,7 @@ data class MacHello(
     val paired: Boolean,
     val battery: Int,
     val osVersion: String,
+    val bluetoothAddress: String? = null,
 )
 
 data class ControlMessage(
@@ -177,6 +178,7 @@ object WireProtocol {
             paired = json.optBoolean("paired", false),
             battery = json.optInt("battery", -1),
             osVersion = json.optString("osVersion", "macOS"),
+            bluetoothAddress = json.optString("bluetoothAddress").takeIf { it.isNotBlank() },
         )
     }
 
