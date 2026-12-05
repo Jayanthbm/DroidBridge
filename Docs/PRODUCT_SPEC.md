@@ -15,6 +15,7 @@ DroidBridge is an **iPhone Mirroring–like experience on macOS for Android phon
 1. **Wi-Fi + Bluetooth Connection:**
    - **Wi-Fi (Bonjour/mDNS + Pinned TLS 1.3):** Screen mirroring, optional playback audio, session control, and clipboard sync.
    - **Bluetooth Classic HIDP (SDP + L2CAP `0x0011`/`0x0013`):** Mac acts as a Bluetooth keyboard and mouse/pointer to control the phone (visible cursor on phone is expected), including `Cmd` → `Ctrl` shortcut mapping, trackpad scrolling, and right-click → Back. *Note: BLE HOGP is not supported on Android for dual-mode Mac hosts.*
+   - **Pointer distinction:** the phone paints its own HID arrow into the video, so over the mirrored screen the Mac hides its system arrow and draws an accent ring instead. Ring = where the Mac mouse is now, arrow = where the phone paints the HID pointer.
 2. **No Accessibility & No Runtime ADB:**
    - Zero `AccessibilityService` usage.
    - Zero `adb` usage at runtime (USB or Wi-Fi).

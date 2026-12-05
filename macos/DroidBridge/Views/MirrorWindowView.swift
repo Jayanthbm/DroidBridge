@@ -111,6 +111,16 @@ struct MirrorWindowView: View {
     /// The frame and bezel are drawn here; the phone itself stays a bare screen.
     private func screenStage(_ device: PhoneDevice, layout: MirrorFrameLayout) -> some View {
         let screen = stage(device)
+            .overlay {
+                // The phone paints its own HID arrow into the video, so the
+                // local pointer becomes a ring to keep the two apart.
+                if device.bluetooth == .connected {
+                    HidPointerOverlay(
+                        tint: AppTheme.accent,
+                        bottomInset: showsShortcuts && isHovering ? 68 : 0
+                    )
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: layout.screenRadius, style: .continuous))
             .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                 var accepted = false
@@ -356,6 +366,184 @@ struct MirrorWindowView: View {
         .help(device?.bluetooth == .connected
               ? "Send \(title) to the phone"
               : "Pair Bluetooth HID to send \(title)")
+    }
+}
+
+// MARK: - Local pointer
+
+/// Android draws the Bluetooth HID pointer inside the mirrored picture. While
+/// the Mac pointer is over that picture, the system arrow would sit next to the
+/// phone's arrow and the two are indistinguishable, so the system cursor is
+/// hidden here and replaced with an accent ring: the ring is always where the
+/// Mac mouse is, the arrow is always where the phone paints the HID pointer.
+private struct HidPointerOverlay: NSViewRepresentable {
+    let tint: Color
+    /// Kept clear at the bottom so the shortcut strip shows a real pointer over
+    /// its buttons.
+    let bottomInset: CGFloat
+
+    func makeNSView(context: Context) -> LocalPointerView {
+        let view = LocalPointerView()
+        view.tint = NSColor(tint)
+        view.bottomInset = bottomInset
+        return view
+    }
+
+    func updateNSView(_ nsView: LocalPointerView, context: Context) {
+        nsView.tint = NSColor(tint)
+        nsView.bottomInset = bottomInset
+    }
+
+    static func dismantleNSView(_ nsView: LocalPointerView, coordinator: ()) {
+        nsView.teardown()
+    }
+}
+
+/// Transparent tracking surface: it hides the system cursor and draws the local
+/// pointer ring. Hit testing stays off so clicks, drops and keyboard focus keep
+/// going to the views underneath.
+final class LocalPointerView: NSView, @unchecked Sendable {
+    var tint: NSColor = .controlAccentColor {
+        didSet { needsDisplay = true }
+    }
+
+    var bottomInset: CGFloat = 0 {
+        didSet {
+            guard bottomInset != oldValue else { return }
+            updateTrackingAreas()
+        }
+    }
+
+    private var tracking: NSTrackingArea?
+    private var cursorHidden = false
+    private var ring: CGPoint?
+    private var observers: [NSObjectProtocol] = []
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Region that takes over the pointer. The video only: the window chrome
+    /// keeps the normal arrow so traffic lights and toolbar stay precise.
+    private var trackRect: NSRect {
+        NSRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height - bottomInset, 0))
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: trackRect,
+            options: [.mouseEnteredAndExited, .mouseMoved, .enabledDuringMouseDrag, .activeInKeyWindow],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        tracking = area
+        if let ring, !trackRect.contains(ring) {
+            releaseCursor()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        removeObservers()
+        guard let window else {
+            releaseCursor()
+            return
+        }
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseCursor() }
+        })
+        observers.append(center.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseCursor() }
+        })
+    }
+
+    /// Unhide the system cursor and drop the window notifications. Called when
+    /// the mirror window goes away or the HID session stops.
+    func teardown() {
+        releaseCursor()
+        removeObservers()
+    }
+
+    override func mouseEntered(with event: NSEvent) { track(event) }
+    override func mouseMoved(with event: NSEvent) { track(event) }
+    override func mouseDragged(with event: NSEvent) { track(event) }
+    override func mouseExited(with event: NSEvent) { releaseCursor() }
+
+    private func track(_ event: NSEvent) {
+        let location = convert(event.locationInWindow, from: nil)
+        guard trackRect.contains(location) else {
+            releaseCursor()
+            return
+        }
+        ring = location
+        if !cursorHidden {
+            NSCursor.hide()
+            cursorHidden = true
+        }
+        needsDisplay = true
+    }
+
+    /// Puts the system cursor back. Safe to call repeatedly and from the
+    /// teardown paths, so a hidden cursor can never outlive the overlay.
+    func releaseCursor() {
+        if cursorHidden {
+            NSCursor.unhide()
+            cursorHidden = false
+        }
+        guard ring != nil else { return }
+        ring = nil
+        needsDisplay = true
+    }
+
+    private func removeObservers() {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers.removeAll()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let point = ring else { return }
+        let radius: CGFloat = 9
+        let circle = NSBezierPath(ovalIn: NSRect(
+            x: point.x - radius,
+            y: point.y - radius,
+            width: radius * 2,
+            height: radius * 2
+        ))
+
+        // Dark halo keeps the ring readable over light app surfaces.
+        NSColor.black.withAlphaComponent(0.32).setStroke()
+        circle.lineWidth = 4.5
+        circle.stroke()
+
+        // White edge separates the accent ring from same-coloured phone UI.
+        NSColor.white.withAlphaComponent(0.95).setStroke()
+        circle.lineWidth = 2.6
+        circle.stroke()
+
+        tint.setStroke()
+        circle.lineWidth = 1.3
+        circle.stroke()
+
+        let dot = NSBezierPath(ovalIn: NSRect(
+            x: point.x - 2.1,
+            y: point.y - 2.1,
+            width: 4.2,
+            height: 4.2
+        ))
+        tint.setFill()
+        dot.fill()
+        NSColor.white.withAlphaComponent(0.9).setStroke()
+        dot.lineWidth = 0.9
+        dot.stroke()
     }
 }
 

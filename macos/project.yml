@@ -11,9 +11,13 @@ settings:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "2.0.0"
     CURRENT_PROJECT_VERSION: "1"
-    CODE_SIGN_IDENTITY: "-"
+    # A real signing identity (not ad-hoc "-") gives the app a stable
+    # designated requirement. With an ad-hoc signature the requirement is the
+    # binary's cdhash, which changes on every rebuild, so macOS cannot match the
+    # stored Bluetooth grant and re-prompts on each launch.
+    CODE_SIGN_IDENTITY: "Apple Development"
     CODE_SIGN_STYLE: Manual
-    DEVELOPMENT_TEAM: ""
+    DEVELOPMENT_TEAM: "BJ57AFQQD6"
     ENABLE_HARDENED_RUNTIME: NO
 
 targets:
