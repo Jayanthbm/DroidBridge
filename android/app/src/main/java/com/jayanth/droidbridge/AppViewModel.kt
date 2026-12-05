@@ -67,6 +67,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /**
+     * Applies the real result of the system permission prompt. Screen capture
+     * and clipboard sync have no install-time grant: the capture consent sheet
+     * and the foreground clipboard fallback cover them when they are used.
+     */
+    fun applyRuntimeGrants(nearbyGranted: Boolean, notificationsGranted: Boolean) {
+        state = state.copy(
+            permissions = state.permissions.map { item ->
+                when (item.kind) {
+                    PermissionKind.Notifications -> item.copy(granted = notificationsGranted)
+                    PermissionKind.NearbyDevices -> item.copy(granted = nearbyGranted)
+                    PermissionKind.ScreenCapture, PermissionKind.Clipboard -> item.copy(granted = true)
+                }
+            },
+            message = if (nearbyGranted && notificationsGranted) {
+                "Permissions ready. One more step."
+            } else {
+                "Allow nearby devices and notifications to continue."
+            },
+        )
+    }
+
     fun continueFromOnboarding() {
         if (!state.allGranted) {
             state = state.copy(message = "Allow the four permissions to continue.")
@@ -279,7 +301,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     isConnecting = event.willReconnect,
                     isSearching = event.willReconnect,
                     pairingStatus = event.reason,
-                    session = state.session.copy(connected = false, mirroring = false),
+                    // A transport drop does not stop MirrorService, so keep the
+                    // mirroring state tied to the service rather than the link.
+                    session = state.session.copy(
+                        connected = false,
+                        mirroring = MirrorService.isRunning,
+                    ),
                     message = if (event.willReconnect) "Reconnecting to your Mac…" else event.reason,
                 )
             }

@@ -184,10 +184,20 @@ class BridgeLink(
      * the clipboard when the app comes to the foreground.
      */
     fun syncClipboardOnForeground() {
-        if (!started || socket == null) return
-        val text = currentClipboardText() ?: return
+        if (!started || socket == null) {
+            android.util.Log.d("DroidBridge", "Clipboard push skipped: no secure session")
+            return
+        }
+        val text = currentClipboardText()
+        if (text == null) {
+            android.util.Log.d("DroidBridge", "Clipboard push skipped: clipboard empty or unreadable")
+            return
+        }
         val fingerprint = fingerprint(text)
-        if (fingerprint == lastClipboardFingerprint) return
+        if (fingerprint == lastClipboardFingerprint) {
+            android.util.Log.d("DroidBridge", "Clipboard push skipped: already in sync")
+            return
+        }
         lastClipboardFingerprint = fingerprint
         val frame = WireProtocol.clipboard(text, localFingerprint ?: "android")
         scope.launch { send(frame) }
@@ -296,8 +306,14 @@ class BridgeLink(
                 }
 
                 currentMac = hello
+                // Warming the HID SDP cache is best-effort: a Bluetooth
+                // permission problem must not abort a healthy TLS session.
                 hello.bluetoothAddress?.let { address ->
-                    com.jayanth.droidbridge.BluetoothHidConnector.connect(appContext, address)
+                    runCatching {
+                        com.jayanth.droidbridge.BluetoothHidConnector.connect(appContext, address)
+                    }.onFailure {
+                        android.util.Log.w("DroidBridge", "HID cache warm-up failed: ${it.javaClass.simpleName}")
+                    }
                 }
                 val trusted = trust.load()?.fingerprint == hello.fingerprint
                 val ownFingerprint = localFingerprint ?: error("Local identity unavailable")
@@ -329,6 +345,11 @@ class BridgeLink(
                         densityDpi = metrics.densityDpi,
                         sdkInt = android.os.Build.VERSION.SDK_INT,
                     ),
+                )
+
+                android.util.Log.i(
+                    "DroidBridge",
+                    if (trusted) "Connected securely to ${hello.name}" else "Pairing with ${hello.name}",
                 )
 
                 if (!trusted || !hello.paired) {

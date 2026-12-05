@@ -215,12 +215,12 @@ class MirrorService : Service() {
             screenEncoder.start()
         } catch (error: Exception) {
             android.util.Log.w("DroidBridge", "Could not start mirroring", error)
-            stopMirroring()
+            stopMirroring("capture could not start")
             stopSelf()
         }
     }
 
-    private fun stopMirroring(reason: String = "unspecified") {
+    private fun stopMirroring(reason: String = "stop requested") {
         if (stopping) return
         stopping = true
         android.util.Log.i("DroidBridge", "Mirroring stopped: $reason")

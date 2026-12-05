@@ -46,7 +46,16 @@ object BluetoothHidConnector {
             Log.w(TAG, "Invalid Mac Bluetooth address: $address")
             return
         }
-        if (device.bondState != BluetoothDevice.BOND_BONDED) {
+        // On Android 12+ reading the bond state needs BLUETOOTH_CONNECT. A
+        // missing grant must never take down the Wi-Fi session that is pairing
+        // at the same moment, so skip the HID cache warm-up instead.
+        val bondState = try {
+            device.bondState
+        } catch (error: SecurityException) {
+            Log.i(TAG, "Bluetooth permission missing; skipping HID cache warm-up")
+            return
+        }
+        if (bondState != BluetoothDevice.BOND_BONDED) {
             Log.i(TAG, "Mac $address is not bonded yet")
             return
         }

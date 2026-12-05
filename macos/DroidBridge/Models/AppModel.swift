@@ -436,6 +436,9 @@ final class AppModel {
             isWaitingForPhone = false
             isConfirmingPairing = false
             showToast("\(peer.name) connected over Wi-Fi", symbol: "wifi")
+            runDiagnosticFileSendIfRequested(deviceID: peer.deviceID)
+            runDiagnosticHIDTypeIfRequested(deviceID: peer.deviceID)
+            runDiagnosticHIDNavigationIfRequested(deviceID: peer.deviceID)
 
         case .video(let deviceID, let payload):
             if let index = devices.firstIndex(where: { $0.id == deviceID }) {
@@ -743,6 +746,86 @@ final class AppModel {
             }
             self.lanServer?.sendFile(deviceID: deviceID, name: name, data: data)
         }
+    }
+
+    /// Diagnostics only: `--send-file <path>` makes an automated acceptance run
+    /// push a real file through the same path the drop handler uses once the
+    /// phone connects. Never reachable from the UI.
+    private func runDiagnosticFileSendIfRequested(deviceID: String) {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let flag = arguments.firstIndex(of: "--send-file"),
+              arguments.index(after: flag) < arguments.endIndex else { return }
+        let url = URL(fileURLWithPath: arguments[arguments.index(after: flag)])
+        sendFile(deviceID: deviceID, url: url)
+        #endif
+    }
+
+    /// Diagnostics only: `--hid-type <text>` types through the real HID keyboard
+    /// report path once the phone links up, so an acceptance run can check
+    /// Phase 4 typing without touching the user's mouse or keyboard.
+    private func runDiagnosticHIDTypeIfRequested(deviceID: String) {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let flag = arguments.firstIndex(of: "--hid-type"),
+              arguments.index(after: flag) < arguments.endIndex else { return }
+        let text = arguments[arguments.index(after: flag)]
+        Task { @MainActor [weak self] in
+            // The HID link comes up after the TLS session, so wait for it.
+            for _ in 0..<25 {
+                guard let self, !self.bluetoothHID.isConnected(deviceID: deviceID) else { break }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            // Repeat so a field that lost focus to the HID reconfiguration can
+            // still receive a full word once the operator refocuses it.
+            for _ in 0..<8 {
+                for character in text.lowercased() {
+                    guard let self, self.bluetoothHID.isConnected(deviceID: deviceID),
+                          let usage = Self.hidUsage(for: character) else { continue }
+                    self.bluetoothHID.sendKeyboard(KeyboardReport(modifiers: 0, keys: [usage]), to: deviceID)
+                    try? await Task.sleep(for: .milliseconds(70))
+                    self.bluetoothHID.sendKeyboard(KeyboardReport(), to: deviceID)
+                    try? await Task.sleep(for: .milliseconds(70))
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        #endif
+    }
+
+    /// Diagnostics only: `--hid-nav <home|back|recents>` sends one navigation
+    /// command through the HID path once the phone links up.
+    private func runDiagnosticHIDNavigationIfRequested(deviceID: String) {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let flag = arguments.firstIndex(of: "--hid-nav"),
+              arguments.index(after: flag) < arguments.endIndex else { return }
+        let name = arguments[arguments.index(after: flag)]
+        let navigation: HIDNavigation = switch name {
+        case "back": .back
+        case "recents": .recents
+        default: .home
+        }
+        Task { @MainActor [weak self] in
+            for _ in 0..<25 {
+                guard let self, !self.bluetoothHID.isConnected(deviceID: deviceID) else { break }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            self?.bluetoothHID.sendNavigation(navigation, to: deviceID)
+        }
+        #endif
+    }
+
+    private static func hidUsage(for character: Character) -> UInt8? {
+        let letters: [(Character, UInt8)] = [
+            ("a", 0x04), ("b", 0x05), ("c", 0x06), ("d", 0x07), ("e", 0x08),
+            ("f", 0x09), ("g", 0x0A), ("h", 0x0B), ("i", 0x0C), ("j", 0x0D),
+            ("k", 0x0E), ("l", 0x0F), ("m", 0x10), ("n", 0x11), ("o", 0x12),
+            ("p", 0x13), ("q", 0x14), ("r", 0x15), ("s", 0x16), ("t", 0x17),
+            ("u", 0x18), ("v", 0x19), ("w", 0x1A), ("x", 0x1B), ("y", 0x1C),
+            ("z", 0x1D), (" ", 0x2C),
+        ]
+        return letters.first { $0.0 == character }?.1
     }
 
     private func startClipboardPoller() {

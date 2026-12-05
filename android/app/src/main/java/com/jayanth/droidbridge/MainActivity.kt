@@ -62,6 +62,16 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra("autoMirror", false)) {
             window.decorView.post { toggleMirroring() }
         }
+        // Debug-build diagnostics only: lets an automated acceptance run place
+        // text on the phone clipboard so the foreground push can be exercised
+        // without a second app. Never set by app code.
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            intent.getStringExtra("dbgSeedClip")?.let { text ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    ?.setPrimaryClip(android.content.ClipData.newPlainText("DroidBridge", text))
+                android.util.Log.i("DroidBridge", "Seeded clipboard (${text.length} chars) for diagnostics")
+            }
+        }
     }
 
     override fun onResume() {

@@ -1,6 +1,10 @@
 package com.jayanth.droidbridge.ui
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -47,6 +51,32 @@ fun DroidBridgeApp(
     val state = viewModel.state
     val snackbarHostState = remember { SnackbarHostState() }
 
+    // The onboarding checklist asks for the real Android grants instead of
+    // only flipping local UI state.
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        val granted = { name: String -> result[name] == true }
+        val notificationsRequested = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        viewModel.applyRuntimeGrants(
+            nearbyGranted = granted(Manifest.permission.BLUETOOTH_CONNECT) &&
+                granted(Manifest.permission.BLUETOOTH_SCAN),
+            notificationsGranted = !notificationsRequested ||
+                granted(Manifest.permission.POST_NOTIFICATIONS),
+        )
+    }
+
+    fun requestPermissions() {
+        val permissions = buildList {
+            add(Manifest.permission.BLUETOOTH_CONNECT)
+            add(Manifest.permission.BLUETOOTH_SCAN)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        permissionLauncher.launch(permissions.toTypedArray())
+    }
+
     LaunchedEffect(initialScreen, autoPair) {
         viewModel.setAutoPair(autoPair)
         viewModel.applyDebugScreen(initialScreen)
@@ -86,7 +116,7 @@ fun DroidBridgeApp(
                     AppScreen.Onboarding -> OnboardingScreen(
                         state = state,
                         onTogglePermission = viewModel::togglePermission,
-                        onAllowAll = viewModel::allowAllPermissions,
+                        onAllowAll = ::requestPermissions,
                         onContinue = viewModel::continueFromOnboarding,
                     )
                     AppScreen.Pairing -> PairingScreen(
