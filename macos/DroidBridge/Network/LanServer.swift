@@ -246,6 +246,11 @@ final class LanServer {
         sendControl("keep_awake", value: enabled ? "on" : "off", to: session)
     }
 
+    func setScreenOff(deviceID: String, enabled: Bool) {
+        guard let session = sessions.values.first(where: { $0.deviceID == deviceID }) else { return }
+        sendControl("screen_off", value: enabled ? "on" : "off", to: session)
+    }
+
     func sendFile(deviceID: String, name: String, data: Data) {
         guard let session = sessions.values.first(where: { $0.deviceID == deviceID }), session.connected else { return }
         let identifier = UUID().uuidString

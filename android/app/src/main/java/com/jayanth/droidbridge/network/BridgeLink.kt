@@ -441,6 +441,11 @@ class BridgeLink(
                                     appContext,
                                     control.value != "off",
                                 )
+
+                                "screen_off" -> com.jayanth.droidbridge.mirror.MirrorService.setScreenOff(
+                                    appContext,
+                                    control.value != "off",
+                                )
                             }
                         }
 

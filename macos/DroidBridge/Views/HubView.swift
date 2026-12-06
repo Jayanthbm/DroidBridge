@@ -223,6 +223,7 @@ struct DeviceDetailView: View {
                                 onAutoReconnectChange: { model.setAutoReconnect(deviceID: device.id, enabled: $0) },
                                 onKeepAwakeChange: { model.setKeepAwake(deviceID: device.id, enabled: $0) },
                                 onShortcutsChange: { model.setShortcuts(deviceID: device.id, enabled: $0) },
+                                onScreenOffChange: { model.setScreenOff(deviceID: device.id, enabled: $0) },
                                 onDone: {
                                     withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                                         showSettings = false
@@ -610,6 +611,7 @@ struct DeviceSettingsPanel: View {
     let onAutoReconnectChange: @MainActor @Sendable (Bool) -> Void
     let onKeepAwakeChange: @MainActor @Sendable (Bool) -> Void
     let onShortcutsChange: @MainActor @Sendable (Bool) -> Void
+    let onScreenOffChange: @MainActor @Sendable (Bool) -> Void
     let onDone: @MainActor @Sendable () -> Void
 
     var body: some View {
@@ -713,6 +715,20 @@ struct DeviceSettingsPanel: View {
                         isOn: Binding(
                             get: { device.settings.keepAwake },
                             set: onKeepAwakeChange
+                        )
+                    )
+                }
+
+                divider
+
+                settingRow(
+                    title: "Turn Off Phone Screen",
+                    subtitle: "Blank the phone's panel while it mirrors here, so only the Mac shows the screen"
+                ) {
+                    toggle(
+                        isOn: Binding(
+                            get: { device.settings.screenOff },
+                            set: onScreenOffChange
                         )
                     )
                 }

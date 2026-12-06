@@ -407,6 +407,20 @@ private struct HidPointerOverlay: NSViewRepresentable {
 /// pointer ring. Hit testing stays off so clicks, drops and keyboard focus keep
 /// going to the views underneath.
 final class LocalPointerView: NSView, @unchecked Sendable {
+    /// 1×1 transparent cursor used instead of `NSCursor.hide()`. AppKit runs a
+    /// cursor-update pass on mouse movement, and a hide/unhide count cannot
+    /// survive it, so the system arrow kept reappearing on top of the phone's
+    /// HID pointer. Setting an invisible cursor is idempotent and leaves no
+    /// count to leak.
+    static let invisiblePointer: NSCursor = {
+        let image = NSImage(size: NSSize(width: 1, height: 1), flipped: false) { rect in
+            NSColor.clear.setFill()
+            rect.fill()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: .zero)
+    }()
+
     var tint: NSColor = .controlAccentColor {
         didSet { needsDisplay = true }
     }
@@ -415,13 +429,21 @@ final class LocalPointerView: NSView, @unchecked Sendable {
         didSet {
             guard bottomInset != oldValue else { return }
             updateTrackingAreas()
+            window?.invalidateCursorRects(for: self)
         }
     }
 
     private var tracking: NSTrackingArea?
     private var cursorHidden = false
+    /// `CGDisplayHideCursor` keeps a reference count, so hide exactly once.
+    private var displayCursorHidden = false
     private var ring: CGPoint?
     private var observers: [NSObjectProtocol] = []
+    /// The ring is re-anchored to the real cursor position at display rate.
+    /// Tracking-area events alone drifted: a missed move left the ring behind
+    /// while the system arrow (and the phone's HID arrow) kept moving, which
+    /// read as three separate cursors on screen.
+    private var ringTimer: Timer?
 
     override var isFlipped: Bool { true }
 
@@ -431,6 +453,29 @@ final class LocalPointerView: NSView, @unchecked Sendable {
     /// keeps the normal arrow so traffic lights and toolbar stay precise.
     private var trackRect: NSRect {
         NSRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height - bottomInset, 0))
+    }
+
+    /// Second layer of defence: a cursor rect makes the window install the
+    /// invisible cursor itself, so the arrow cannot come back between moves.
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        guard !trackRect.isEmpty else { return }
+        addCursorRect(trackRect, cursor: Self.invisiblePointer)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        Self.invisiblePointer.set()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateTrackingAreas()
+        window?.invalidateCursorRects(for: self)
+        if let ring, !trackRect.contains(ring) {
+            releaseCursor()
+        } else {
+            needsDisplay = true
+        }
     }
 
     override func updateTrackingAreas() {
@@ -467,6 +512,12 @@ final class LocalPointerView: NSView, @unchecked Sendable {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.releaseCursor() }
         })
+        // A hidden display cursor must never outlive the app.
+        observers.append(center.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.releaseCursor() }
+        })
     }
 
     /// Unhide the system cursor and drop the window notifications. Called when
@@ -487,19 +538,68 @@ final class LocalPointerView: NSView, @unchecked Sendable {
             releaseCursor()
             return
         }
-        ring = location
-        if !cursorHidden {
-            NSCursor.hide()
-            cursorHidden = true
+        hideSystemCursor()
+        startRingTimer()
+        refreshRing()
+    }
+
+    /// Anchors the ring to where the pointer actually is right now.
+    private func refreshRing() {
+        guard let window, window.isKeyWindow else { return }
+        let inWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let location = convert(inWindow, from: nil)
+        guard trackRect.contains(location) else {
+            releaseCursor()
+            return
         }
+        guard ring != location else { return }
+        ring = location
         needsDisplay = true
+    }
+
+    private func startRingTimer() {
+        guard ringTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshRing() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        ringTimer = timer
+    }
+
+    private func stopRingTimer() {
+        ringTimer?.invalidate()
+        ringTimer = nil
+    }
+
+    /// Hides the system arrow at the display level. The 1×1 `NSCursor` alone
+    /// was not enough: any view without a cursor rect (SwiftUI controls, the
+    /// video layer, the phone picture itself) let AppKit put the arrow back.
+    private func hideSystemCursor() {
+        if !displayCursorHidden {
+            CGDisplayHideCursor(CGMainDisplayID())
+            displayCursorHidden = true
+        }
+        Self.invisiblePointer.set()
+        cursorHidden = true
+    }
+
+    private func showSystemCursor() {
+        if displayCursorHidden {
+            CGDisplayShowCursor(CGMainDisplayID())
+            displayCursorHidden = false
+        }
     }
 
     /// Puts the system cursor back. Safe to call repeatedly and from the
     /// teardown paths, so a hidden cursor can never outlive the overlay.
     func releaseCursor() {
+        stopRingTimer()
+        showSystemCursor()
         if cursorHidden {
-            NSCursor.unhide()
+            // Restoring the arrow explicitly beats relying on the cursor-rect
+            // pass: the pointer may already be over a control that has no
+            // cursor rect of its own.
+            NSCursor.arrow.set()
             cursorHidden = false
         }
         guard ring != nil else { return }
@@ -515,7 +615,34 @@ final class LocalPointerView: NSView, @unchecked Sendable {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard let point = ring else { return }
-        let radius: CGFloat = 9
+
+        // A soft shadow under everything keeps the marker legible on white and
+        // black app surfaces alike.
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.45)
+        shadow.shadowBlurRadius = 3
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        NSGraphicsContext.saveGraphicsState()
+        shadow.set()
+
+        let radius: CGFloat = 10
+        // Crosshair ticks give the marker a shape no pointer arrow has, so the
+        // Mac marker and the phone's HID arrow can never be mistaken.
+        let ticks = NSBezierPath()
+        for angle in stride(from: 0.0, to: 360.0, by: 90.0) {
+            let radians = angle * .pi / 180
+            let inner = NSPoint(
+                x: point.x + cos(radians) * (radius + 2.5),
+                y: point.y + sin(radians) * (radius + 2.5)
+            )
+            let outer = NSPoint(
+                x: point.x + cos(radians) * (radius + 6.5),
+                y: point.y + sin(radians) * (radius + 6.5)
+            )
+            ticks.move(to: inner)
+            ticks.line(to: outer)
+        }
+
         let circle = NSBezierPath(ovalIn: NSRect(
             x: point.x - radius,
             y: point.y - radius,
@@ -524,30 +651,39 @@ final class LocalPointerView: NSView, @unchecked Sendable {
         ))
 
         // Dark halo keeps the ring readable over light app surfaces.
-        NSColor.black.withAlphaComponent(0.32).setStroke()
-        circle.lineWidth = 4.5
+        NSColor.black.withAlphaComponent(0.45).setStroke()
+        circle.lineWidth = 5.5
         circle.stroke()
+        ticks.lineWidth = 5.0
+        ticks.lineCapStyle = .round
+        ticks.stroke()
 
         // White edge separates the accent ring from same-coloured phone UI.
         NSColor.white.withAlphaComponent(0.95).setStroke()
-        circle.lineWidth = 2.6
+        circle.lineWidth = 3.2
         circle.stroke()
+        ticks.lineWidth = 2.8
+        ticks.stroke()
 
         tint.setStroke()
-        circle.lineWidth = 1.3
+        circle.lineWidth = 1.6
         circle.stroke()
+        ticks.lineWidth = 1.4
+        ticks.stroke()
 
         let dot = NSBezierPath(ovalIn: NSRect(
-            x: point.x - 2.1,
-            y: point.y - 2.1,
-            width: 4.2,
-            height: 4.2
+            x: point.x - 2.5,
+            y: point.y - 2.5,
+            width: 5,
+            height: 5
         ))
         tint.setFill()
         dot.fill()
         NSColor.white.withAlphaComponent(0.9).setStroke()
-        dot.lineWidth = 0.9
+        dot.lineWidth = 1
         dot.stroke()
+
+        NSGraphicsContext.restoreGraphicsState()
     }
 }
 

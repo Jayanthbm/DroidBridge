@@ -18,7 +18,7 @@ Length-prefixed binary frames: `[4-byte length][1-byte type][payload]`
 - `0x02` **VIDEO_FRAME:** H.264 Annex-B / AVCC access unit + orientation (`portrait` / `landscape`) + keyframe flag.
 - `0x03` **AUDIO_FRAME:** Optional playback audio frames (when Audio is **On** in macOS settings).
 - `0x04` **CLIPBOARD_SYNC:** JSON `{kind, text, origin, ts}` — UTF-8 text plus origin device ID and timestamp for loop prevention. Both sides remember the last sent/applied text and drop echoes.
-- `0x05` **CONTROL:** `pair_confirm` / `pair_cancel` / `pair_ok`, start/stop mirroring, `keyframe`, `clipboard_request`, `keep_awake` (`on` / `off`), disconnect.
+- `0x05` **CONTROL:** `pair_confirm` / `pair_cancel` / `pair_ok`, start/stop mirroring, `keyframe`, `clipboard_request`, `keep_awake` (`on` / `off`), `screen_off` (`on` / `off`), disconnect.
 - `0x06` **PING / PONG:** Keepalive heartbeat & reconnect detection.
 - `0x07` **FILE:** `[4-byte metadata length][metadata JSON][bytes]` with `{id, name, size, offset}`. macOS sends 64 KiB chunks; Android reassembles into `Downloads/` through MediaStore with `IS_PENDING` until complete.
 

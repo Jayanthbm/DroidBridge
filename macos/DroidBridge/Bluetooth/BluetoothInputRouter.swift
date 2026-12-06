@@ -84,6 +84,9 @@ final class BluetoothInputRouter {
 
     /// Rate-limited trace so a busy pointer cannot flood the log. Explains why
     /// an event was not turned into a report.
+    /// Height of the native titlebar strip that must keep its own clicks.
+    private static let titlebarBand: CGFloat = 36
+
     private func trace(_ message: String) {
         #if DEBUG
         let now = CFAbsoluteTimeGetCurrent()
@@ -266,6 +269,14 @@ final class BluetoothInputRouter {
 
     private func isOverStage(_ event: NSEvent, deviceID: String) -> Bool {
         guard let window = event.window, let content = window.contentView else { return false }
+        // The window is aspect-fitted, not inset-fitted, so the phone rect
+        // computed below reaches into the native titlebar strip. AppKit owns
+        // that strip (close, minimise, zoom and the mirror toolbar), and
+        // consuming a click there sent it to the phone instead of the button.
+        let windowPointInWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        if windowPointInWindow.y >= window.frame.height - Self.titlebarBand {
+            return false
+        }
         // Use the pointer's screen position rather than event.locationInWindow:
         // synthetic events (and some trackpad deliveries) report a window point
         // in a different coordinate space, which made every pointer event look

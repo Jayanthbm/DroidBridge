@@ -10,11 +10,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import com.jayanth.droidbridge.MainActivity
 import com.jayanth.droidbridge.R
 import com.jayanth.droidbridge.network.BridgeLink
@@ -43,6 +45,19 @@ class MirrorService : Service() {
         fun setKeepAwake(context: Context, enabled: Boolean) {
             keepAwake = enabled
             instance?.applyKeepAwake(enabled)
+        }
+
+        /**
+         * Blank the phone's own panel while it mirrors. Android has no public
+         * API to power the display off, so the panel is driven to its lowest
+         * brightness and the real value is restored when mirroring stops.
+         */
+        @Volatile
+        var screenOff = false
+
+        fun setScreenOff(context: Context, enabled: Boolean) {
+            screenOff = enabled
+            instance?.applyScreenOff()
         }
 
         @Volatile
@@ -124,6 +139,8 @@ class MirrorService : Service() {
     private var projectionCallback: MediaProjection.Callback? = null
     private var stopping = false
     private var wakeLock: PowerManager.WakeLock? = null
+    private var savedBrightness: Int? = null
+    private var savedBrightnessMode: Int? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -213,6 +230,7 @@ class MirrorService : Service() {
             setRunning(true)
             acquireWakeLock()
             screenEncoder.start()
+            applyScreenOff()
         } catch (error: Exception) {
             android.util.Log.w("DroidBridge", "Could not start mirroring", error)
             stopMirroring("capture could not start")
@@ -234,12 +252,101 @@ class MirrorService : Service() {
         runCatching { projection?.stop() }
         projection = null
         releaseWakeLock()
+        restoreBrightness()
         setRunning(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     private fun applyKeepAwake(enabled: Boolean) {
         if (enabled && encoder != null) acquireWakeLock() else releaseWakeLock()
+    }
+
+    private fun applyScreenOff() {
+        if (screenOff && encoder != null) blankPanel() else restoreBrightness()
+    }
+
+    private fun blankPanel() {
+        if (savedBrightness != null) return
+        if (!Settings.System.canWrite(this)) {
+            android.util.Log.w(
+                "DroidBridge",
+                "Screen-off mirroring needs the Modify system settings permission",
+            )
+            promptScreenOffPermission()
+            return
+        }
+        runCatching {
+            val resolver = contentResolver
+            savedBrightness = Settings.System.getInt(
+                resolver,
+                Settings.System.SCREEN_BRIGHTNESS,
+                128,
+            )
+            savedBrightnessMode = Settings.System.getInt(
+                resolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
+            )
+            Settings.System.putInt(
+                resolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
+            )
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, 0)
+            android.util.Log.i("DroidBridge", "Phone panel blanked for mirroring")
+        }.onFailure {
+            android.util.Log.w("DroidBridge", "Could not blank the phone screen", it)
+            savedBrightness = null
+            savedBrightnessMode = null
+        }
+    }
+
+    /** Puts the panel back exactly as it was, whenever mirroring ends. */
+    private fun restoreBrightness() {
+        val brightness = savedBrightness ?: return
+        val mode = savedBrightnessMode
+        savedBrightness = null
+        savedBrightnessMode = null
+        runCatching {
+            val resolver = contentResolver
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, brightness)
+            if (mode != null) {
+                Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, mode)
+            }
+            android.util.Log.i("DroidBridge", "Phone brightness restored to $brightness")
+        }.onFailure {
+            android.util.Log.w("DroidBridge", "Could not restore phone brightness", it)
+        }
+    }
+
+    /** WRITE_SETTINGS is a special access grant, so it is requested by notification. */
+    private fun promptScreenOffPermission() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(
+            NotificationChannel(
+                REQUEST_CHANNEL_ID,
+                "Requests from your Mac",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply { description = "Prompts your Mac sends to this phone." },
+        )
+        val open = PendingIntent.getActivity(
+            this,
+            3,
+            Intent(
+                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                Uri.parse("package:$packageName"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = Notification.Builder(this, REQUEST_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle("Allow screen-off mirroring")
+            .setContentText("Let DroidBridge blank this panel while it mirrors to your Mac.")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setPriority(Notification.PRIORITY_HIGH)
+            .build()
+        manager.notify(REQUEST_NOTIFICATION_ID + 1, notification)
     }
 
     @Suppress("DEPRECATION")

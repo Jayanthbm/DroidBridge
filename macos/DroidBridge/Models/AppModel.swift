@@ -55,6 +55,9 @@ struct DeviceSettings: Hashable, Codable {
     var autoSyncClipboard: Bool = true
     var autoReconnect: Bool = true
     var keepAwake: Bool = true
+    /// Dim the phone's own panel to black while it streams, so the only screen
+    /// in use is the Mac's mirror window.
+    var screenOff: Bool = false
     /// Show the back / home / recents shortcut bar over the mirrored display.
     var showShortcuts: Bool = false
 }
@@ -637,6 +640,7 @@ final class AppModel {
         mirrorRequestedAt[deviceID] = Date()
         streams[deviceID]?.beginSession()
         lanServer?.setKeepAwake(deviceID: deviceID, enabled: device.settings.keepAwake)
+        lanServer?.setScreenOff(deviceID: deviceID, enabled: device.settings.screenOff)
         // Android owns the capture consent dialog, so the phone gets a prompt
         // it can tap; the Mac cannot start the session on its own.
         lanServer?.requestMirroring(deviceID: deviceID)
@@ -729,6 +733,15 @@ final class AppModel {
         showToast(
             enabled ? "Phone screen stays awake while mirroring" : "Phone may sleep while mirroring",
             symbol: enabled ? "sun.max.fill" : "moon.zzz.fill"
+        )
+    }
+
+    func setScreenOff(deviceID: String, enabled: Bool) {
+        update(deviceID) { $0.settings.screenOff = enabled }
+        lanServer?.setScreenOff(deviceID: deviceID, enabled: enabled)
+        showToast(
+            enabled ? "Phone screen goes dark while mirroring" : "Phone screen stays on while mirroring",
+            symbol: enabled ? "rectangle.slash.fill" : "iphone"
         )
     }
 
